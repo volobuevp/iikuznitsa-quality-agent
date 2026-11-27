@@ -28,9 +28,12 @@ VERDICT_SCHEMA: dict[str, Any] = {
 }
 
 _VERDICT_INSTRUCTION = (
-    "Проверь, подтверждается ли ответ дословными цитатами из регламентов. "
-    "UNSUPPORTED, если ответ добавляет факты, сроки или правила, которых нет в цитатах, "
-    "либо противоречит им. Объясни кратко в reason."
+    "Ты — строгая проверяющая модель. Суди только по текстам фрагментов ниже. "
+    "Числа и страницы уже проверены программно. "
+    "SUPPORTED, если каждое утверждение ответа прямо следует из текста фрагментов. "
+    "UNSUPPORTED, если ответ приписывает фрагментам документ/управление/роль/условие, "
+    "которых в их тексте нет, обобщает или добавляет правило, срок, число. "
+    "Объясни кратко в reason."
 )
 
 _NO_EVIDENCE = "ответ без цитат или с несуществующими источниками"
@@ -100,7 +103,7 @@ class Verifier:
         if _numbers(draft.answer) - evidence_numbers:
             return VerificationResult(False, reason=_NUMBER_MISMATCH)
 
-        verdict, usage, latency_ms = self._verdict(question, draft)
+        verdict, usage, latency_ms = self._verdict(question, draft, hits)
         if verdict is None:
             return VerificationResult(False, reason=_VERIFIER_FAILED)
         usage_kwargs = {
@@ -128,13 +131,17 @@ class Verifier:
         )
         return VerificationResult(True, answer=draft.answer, sources=sources, **usage_kwargs)
 
-    def _verdict(self, question: str, draft: DraftResult):
+    def _verdict(self, question: str, draft: DraftResult, hits=None):
+        by_id = {hit.chunk_id: hit for hit in (hits or ())}
+        fragments = "\n\n".join(
+            f"Фрагмент {sid}:\n{by_id[sid].text}" for sid in draft.source_ids if sid in by_id
+        ) or "Цитаты из регламентов:\n" + "\n".join(f"- {q}" for q in draft.quotes)
         prompt = "\n\n".join(
             (
                 f"Вопрос: {question}",
                 f"Ответ: {draft.answer}",
-                "Цитаты из регламентов:",
-                *(f"- {quote}" for quote in draft.quotes),
+                "Фрагменты регламентов, на которые ссылается ответ:",
+                fragments,
                 'Верни JSON: {"verdict": "SUPPORTED" или "UNSUPPORTED", "reason": "..."}',
             )
         )

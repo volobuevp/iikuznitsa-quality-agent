@@ -23,6 +23,14 @@ DOMAIN_TERMS: dict[str, tuple[str, ...]] = {
     "гп": ("генеральный подрядчик",),
 }
 
+# Domain synonyms for the retry pass only: users say "готовится расчёт",
+# the regulations say "сроки выдачи" / "оценка" — never auto-expanding the
+# user's first question keeps search results predictable.
+DOMAIN_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "расчет": ("сроки выдачи",),
+    "оценка": ("расчет",),
+}
+
 _TOKEN = re.compile(r"[0-9а-яёa-z]+", re.IGNORECASE)
 
 
@@ -34,9 +42,16 @@ def find_domain_terms(text: str) -> dict[str, tuple[str, ...]]:
 
 
 def augment_query(text: str) -> str | None:
-    """Question with glossary expansions appended, or None if nothing to add."""
-    terms = find_domain_terms(text)
-    if not terms:
+    """Question with glossary/synonym expansions appended, or None if nothing to add."""
+    normalized = normalize_text(text)
+    tokens = _TOKEN.findall(normalized)
+    expansions = [
+        form
+        for token in tokens
+        for forms in (DOMAIN_TERMS.get(token), DOMAIN_SYNONYMS.get(token))
+        if forms
+        for form in forms
+    ]
+    if not expansions:
         return None
-    expansions = [form for forms in terms.values() for form in forms]
-    return f"{text} {', '.join(expansions)}" if expansions else None
+    return f"{text} {', '.join(expansions)}"

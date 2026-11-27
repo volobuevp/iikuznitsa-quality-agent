@@ -93,7 +93,7 @@ class Orchestrator:
             self._remember(conversation_id, question, outcome, outcome_text)
             return outcome
 
-        hits = self._retrieve(question)  # 3.2: контекстные фильтры уточнений добавятся в CLI/API
+        hits = self._retrieve(self._composite_after_clarify(conversation_id, question))
         return self._route(conversation_id, question, hits)
 
     def process_expert_answer(
@@ -143,6 +143,26 @@ class Orchestrator:
                 latency_ms=verified.latency_ms,
             )
 
+    def _composite_after_clarify(self, conversation_id: str, question: str) -> str:
+        """3.2: after our clarify question, fold the user's reply into the original.
+
+        ``Вопрос (уточнение: <clarify> — <reply>)`` — so retrieval and the drafter
+        see the full context, while the stored user message stays the raw reply.
+        """
+        messages = self._conversations.messages(conversation_id)
+        if not messages or messages[-1].role != "assistant":
+            return question
+        try:
+            meta = json.loads(messages[-1].meta_json or "{}")
+        except json.JSONDecodeError:
+            meta = {}
+        if meta.get("kind") != KIND_CLARIFY:
+            return question
+        previous = next((m.content for m in reversed(messages[:-1]) if m.role == "user"), "")
+        if not previous:
+            return question
+        return f"{previous} (уточнение: {messages[-1].content} — {question})"
+
     def _retrieve(self, question: str) -> tuple[SearchHit, ...]:
         hits = self._retrieval.search(question)
         if hits:
@@ -162,6 +182,23 @@ class Orchestrator:
         except DraftUnavailable:
             return self._escalate(conversation_id, question, reason="llm_unavailable")
         self._log_llm_usage(draft)
+
+        if draft.kind == INSUFFICIENT and hits:
+            # 2.3 fallback: one retry with glossary-expanded search before giving up.
+            from backend.agent.glossary import augment_query
+
+            augmented = augment_query(question)
+            if augmented and augmented != question:
+                retry_hits = self._retrieval.search(augmented)
+                if retry_hits and any(h.chunk_id not in {x.chunk_id for x in hits} for h in retry_hits):
+                    try:
+                        draft = self._drafter.draft(augmented, retry_hits)
+                    except DraftUnavailable:
+                        draft = DraftResult(kind=INSUFFICIENT)
+                    else:
+                        self._log_llm_usage(draft)
+                        if draft.kind != INSUFFICIENT:
+                            hits = tuple(retry_hits)
 
         if draft.kind == INSUFFICIENT:
             return self._escalate(conversation_id, question, reason="no_regulation_match")
