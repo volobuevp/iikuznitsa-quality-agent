@@ -24,8 +24,12 @@ class FaqStore:
         page: int | None = None,
         ticket_id: str | None = None,
         source: str = "expert",
+        relation: str = "supplement",
+        author: str = "quality",
         connection=None,
     ) -> FaqEntry:
+        if relation not in ("supplement", "conflict"):
+            raise ValueError(f"Неизвестный relation: {relation}")
         entry = FaqEntry(
             id=uuid.uuid4().hex,
             question=question,
@@ -35,6 +39,8 @@ class FaqStore:
             section=section,
             page=page,
             source=source,
+            relation=relation,
+            author=author,
             ticket_id=ticket_id,
             usage_count=0,
             created_at=utcnow(),
@@ -44,8 +50,8 @@ class FaqStore:
         def insert(conn) -> FaqEntry:
             conn.execute(
                 "INSERT INTO faq (id, question, question_norm, answer, document_id, section,"
-                " page, source, ticket_id, usage_count, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+                " page, source, relation, author, ticket_id, usage_count, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
                 (
                     entry.id,
                     entry.question,
@@ -55,6 +61,8 @@ class FaqStore:
                     entry.section,
                     entry.page,
                     entry.source,
+                    entry.relation,
+                    entry.author,
                     entry.ticket_id,
                     entry.created_at,
                 ),
@@ -125,6 +133,8 @@ def _faq(row) -> FaqEntry:
         row["section"],
         row["page"],
         row["source"],
+        row["relation"],
+        row["author"],
         row["ticket_id"],
         row["usage_count"],
         row["created_at"],

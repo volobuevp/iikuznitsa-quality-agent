@@ -60,7 +60,8 @@ scripts/build_index.py сборка regulations.db из папки DOCX (лок�
 - `conversations`, `messages` — диалог и метаданные шага.
 - `tickets` — номер `Q-0001`, причина эскалации, статус.
 - `mailbox` — исходящие/входящие письма демо; `delivery_status='simulated'` и пометка в теле «письмо не отправлено».
-- `faq` — подтверждённые экспертом ответы, `question_norm` уникален; FTS `faq_fts` с триггерами.
+- `faq` — подтверждённые экспертом ответы: `relation` (`supplement`/`conflict`), `author`, `ticket_id`, `document_id`/`section`/`page`; `question_norm` уникален, FTS `faq_fts` с триггерами. Сохранение урока атомарно: `EscalationService.record_expert_lesson()` в одной транзакции переводит тикет в `answered`, пишет входящее письмо и запись FAQ; `conflict` фиксирует расхождение, но не отменяет действующий регламент.
+- Схема версионируется миграциями (`MIGRATIONS` в `runtime_schema.py`), база создаётся сама при первом соединении (`RuntimeDatabase.connect`).
 - `usage_events` — токены, латентность, стоимость; `NULL` стоимости означает «н/д», а не 0 ₽.
 
 ## Retrieval без эмбеддингов

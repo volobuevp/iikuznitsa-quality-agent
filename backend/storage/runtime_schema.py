@@ -8,10 +8,10 @@ regulations index.
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 DDL = """
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
 
 CREATE TABLE conversations (
     id          TEXT PRIMARY KEY,
@@ -65,6 +65,8 @@ CREATE TABLE faq (
     section       TEXT NOT NULL DEFAULT '',
     page          INTEGER,
     source        TEXT NOT NULL DEFAULT 'expert',
+    relation      TEXT NOT NULL DEFAULT 'supplement' CHECK (relation IN ('supplement', 'conflict')),
+    author        TEXT NOT NULL DEFAULT 'quality',
     ticket_id     TEXT REFERENCES tickets(id),
     usage_count   INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL,
@@ -110,3 +112,12 @@ CREATE TABLE usage_events (
     created_at        TEXT NOT NULL
 );
 """
+
+# Incremental migrations: version -> SQL that upgrades that version to +1.
+MIGRATIONS: dict[int, str] = {
+    1: """
+    ALTER TABLE faq ADD COLUMN relation TEXT NOT NULL DEFAULT 'supplement'
+        CHECK (relation IN ('supplement', 'conflict'));
+    ALTER TABLE faq ADD COLUMN author TEXT NOT NULL DEFAULT 'quality';
+    """,
+}

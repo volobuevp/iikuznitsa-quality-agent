@@ -59,6 +59,8 @@ class FaqEntry:
     section: str
     page: int | None
     source: str
+    relation: str  # "supplement" | "conflict"
+    author: str
     ticket_id: str | None
     usage_count: int
     created_at: str

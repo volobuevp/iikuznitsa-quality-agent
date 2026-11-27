@@ -7,31 +7,47 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from backend.storage.runtime_schema import DDL, SCHEMA_VERSION
+from backend.storage.runtime_schema import DDL, MIGRATIONS, SCHEMA_VERSION
 
 
 class RuntimeDatabase:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
+        self._initialized = False
 
-    def connect(self) -> sqlite3.Connection:
+    def _connect_raw(self) -> sqlite3.Connection:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(self.db_path)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
+    def connect(self) -> sqlite3.Connection:
+        """Соединение с гарантированной схемой (создаётся при первом вызове)."""
+        if not self._initialized:
+            self.ensure_schema()
+            self._initialized = True
+        return self._connect_raw()
+
     def ensure_schema(self) -> None:
-        connection = self.connect()
+        connection = self._connect_raw()
         try:
             version = int(connection.execute("PRAGMA user_version").fetchone()[0])
             if version == 0:
                 connection.executescript(DDL)
                 connection.commit()
                 version = int(connection.execute("PRAGMA user_version").fetchone()[0])
-            if version != SCHEMA_VERSION:
+            while version < SCHEMA_VERSION:
+                migration = MIGRATIONS.get(version)
+                if migration is None:
+                    raise RuntimeError(f"Нет миграции runtime.db с версии {version}")
+                connection.executescript(migration)
+                version += 1
+                connection.execute(f"PRAGMA user_version = {version}")
+                connection.commit()
+            if version > SCHEMA_VERSION:
                 raise RuntimeError(
-                    f"Версия схемы runtime.db {version} несовместима с ожидаемой {SCHEMA_VERSION}"
+                    f"Версия схемы runtime.db {version} новее ожидаемой {SCHEMA_VERSION}"
                 )
         finally:
             connection.close()

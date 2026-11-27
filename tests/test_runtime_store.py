@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from backend.storage.conversations import ConversationStore
 from backend.storage.database import RuntimeDatabase
 from backend.storage.faq import FaqStore
 from backend.storage.mail import SIMULATION_NOTE, EscalationService
+from backend.storage.runtime_schema import SCHEMA_VERSION
 from backend.storage.usage import UsageStore
 
 
@@ -22,7 +24,7 @@ def test_schema_is_created_once(database: RuntimeDatabase) -> None:
     database.ensure_schema()  # идемпотентно
     connection = database.connect()
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         tables = {
             row[0]
             for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
@@ -124,3 +126,85 @@ def test_usage_summary_keeps_unknown_cost_as_missing(database: RuntimeDatabase) 
     assert summary.prompt_tokens == 150 and summary.completion_tokens == 30
     assert summary.cost_rub == 0.5
     assert summary.cost_missing_rows == 1
+
+
+def test_v1_database_is_migrated_with_defaults(tmp_path: Path) -> None:
+    db_path = tmp_path / "old.db"
+    connection = sqlite3.connect(db_path)
+    connection.executescript(
+        """
+        CREATE TABLE faq (
+            id TEXT PRIMARY KEY, question TEXT NOT NULL, question_norm TEXT NOT NULL,
+            answer TEXT NOT NULL, document_id TEXT NOT NULL DEFAULT '',
+            section TEXT NOT NULL DEFAULT '', page INTEGER,
+            source TEXT NOT NULL DEFAULT 'expert', ticket_id TEXT,
+            usage_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
+            last_used_at TEXT
+        );
+        INSERT INTO faq (id, question, question_norm, answer, created_at)
+        VALUES ('f1', 'Старый вопрос', 'старый вопрос', 'Старый ответ', 'now');
+        PRAGMA user_version = 1;
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    database = RuntimeDatabase(db_path)
+    database.ensure_schema()
+
+    entry = FaqStore(database).find_exact("старый вопрос")
+    assert entry is not None
+    assert (entry.relation, entry.author) == ("supplement", "quality")
+    check = database.connect()
+    try:
+        assert check.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+    finally:
+        check.close()
+
+
+def test_expert_lesson_is_saved_atomically(database: RuntimeDatabase) -> None:
+    conversation = ConversationStore(database).create()
+    service = EscalationService(database)
+    ticket, _ = service.escalate(conversation.id, "Как перенести лицензию?", "нет в индексе")
+
+    letter, entry = service.record_expert_lesson(
+        ticket.id,
+        "Перенос — по п. 12.3, с письменным согласованием.",
+        question="Как перенести лицензию?",
+        document_id="proektnaya_deyatelnost_dbrct",
+        section="12.3",
+        page=7,
+    )
+
+    assert letter.direction == "in"
+    assert service.tickets.get(ticket.id).status == "answered"
+    assert (entry.relation, entry.author, entry.ticket_id) == ("supplement", "quality", ticket.id)
+    assert (entry.document_id, entry.section, entry.page) == ("proektnaya_deyatelnost_dbrct", "12.3", 7)
+    repeat = FaqStore(database).find_exact("как перенести лицензию")
+    assert repeat.id == entry.id and repeat.answer.startswith("Перенос")
+
+
+def test_invalid_relation_rolls_back_everything(database: RuntimeDatabase) -> None:
+    conversation = ConversationStore(database).create()
+    service = EscalationService(database)
+    ticket, _ = service.escalate(conversation.id, "Вопрос", "нет в индексе")
+
+    with pytest.raises(ValueError):
+        service.record_expert_lesson(ticket.id, "Ответ", relation="invented")
+
+    assert service.tickets.get(ticket.id).status == "open"
+    assert len(service.tickets.mailbox()) == 1  # только исходящее
+    assert FaqStore(database).list() == ()
+
+
+def test_conflict_lesson_keeps_regulation_as_norm(database: RuntimeDatabase) -> None:
+    conversation = ConversationStore(database).create()
+    service = EscalationService(database)
+    ticket, _ = service.escalate(conversation.id, "Разные сроки?", "противоречие")
+
+    _, entry = service.record_expert_lesson(
+        ticket.id, "В п. 10.1 и 10.2.1 сроки расходятся.", relation="conflict"
+    )
+
+    assert entry.relation == "conflict"
+    assert FaqStore(database).find_exact("разные сроки").relation == "conflict"

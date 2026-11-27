@@ -54,13 +54,18 @@ class TicketStore:
         with self.database.transaction() as conn:
             return insert(conn)
 
-    def get(self, ticket_id: str) -> Ticket | None:
-        connection = self.database.connect()
+    def get(self, ticket_id: str, *, connection=None) -> Ticket | None:
+        def fetch(conn) -> Ticket | None:
+            row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+            return _ticket(row) if row else None
+
+        if connection is not None:
+            return fetch(connection)
+        own = self.database.connect()
         try:
-            row = connection.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+            return fetch(own)
         finally:
-            connection.close()
-        return _ticket(row) if row else None
+            own.close()
 
     def by_number(self, number: str) -> Ticket | None:
         connection = self.database.connect()

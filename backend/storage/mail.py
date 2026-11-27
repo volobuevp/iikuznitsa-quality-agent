@@ -10,7 +10,8 @@ from __future__ import annotations
 import os
 
 from backend.storage.database import RuntimeDatabase
-from backend.storage.models import MailboxMessage, Ticket
+from backend.storage.faq import FaqStore
+from backend.storage.models import FaqEntry, MailboxMessage, Ticket
 from backend.storage.tickets import TicketStore
 
 QUALITY_EMAIL = os.getenv("QUALITY_EMAIL", "quality@softline.com")
@@ -24,6 +25,7 @@ class EscalationService:
     def __init__(self, database: RuntimeDatabase) -> None:
         self.database = database
         self.tickets = TicketStore(database)
+        self.faq = FaqStore(database)
 
     def escalate(self, conversation_id: str, question: str, reason: str) -> tuple[Ticket, MailboxMessage]:
         with self.database.transaction() as connection:
@@ -58,6 +60,53 @@ class EscalationService:
                 connection=connection,
             )
         return letter
+
+    def record_expert_lesson(
+        self,
+        ticket_id: str,
+        answer: str,
+        *,
+        question: str | None = None,
+        document_id: str = "",
+        section: str = "",
+        page: int | None = None,
+        relation: str = "supplement",
+        author: str = "quality",
+    ) -> tuple[MailboxMessage, FaqEntry]:
+        """Атомарно: тикет answered, входящее письмо, запись FAQ (2.3).
+
+        relation="conflict" не отменяет действующий регламент: запись лишь
+        фиксирует расхождение и уходит на повторный анализ Quality (2.5).
+        """
+        with self.database.transaction() as connection:
+            ticket = self.tickets.get(ticket_id, connection=connection)
+            if ticket is None:
+                raise ValueError(f"Тикет не найден: {ticket_id}")
+            self.tickets.mark_answered(ticket_id, connection=connection)
+            letter = self.tickets.add_message(
+                ticket_id=ticket_id,
+                direction="in",
+                from_addr=QUALITY_EMAIL,
+                to_addr=DEMO_FROM_EMAIL,
+                cc_addr=DEMO_CC_EMAIL,
+                subject=f"Re: [{ticket.number}] Вопрос вне регламентов",
+                body=answer.strip() + "\n\n" + SIMULATION_NOTE,
+                delivery_status="simulated",
+                connection=connection,
+            )
+            entry = self.faq.save(
+                question or ticket.question,
+                answer.strip(),
+                document_id=document_id,
+                section=section,
+                page=page,
+                ticket_id=ticket_id,
+                source="expert",
+                relation=relation,
+                author=author,
+                connection=connection,
+            )
+        return letter, entry
 
     @staticmethod
     def _outgoing_body(ticket: Ticket) -> str:
