@@ -69,6 +69,7 @@ node scripts/ui_smoke.mjs http://127.0.0.1:7860
 - [Архитектура](docs/architecture.md)
 - [Описание продукта](docs/product.md)
 - [Модели и тариф](docs/models.md)
+- [Экономика эксплуатации](docs/economics.md)
 - [Сторонние компоненты](docs/third-party.md)
 - [Отчёт по тестам](docs/test-report.md)
 
