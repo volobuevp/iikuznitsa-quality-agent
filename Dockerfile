@@ -16,4 +16,4 @@ ENV PYTHONUNBUFFERED=1 \
 EXPOSE 7860
 USER user
 
-CMD ["sh", "-c", "python -m scripts.build_index --source demo/corpus --db \"$REGULATIONS_DB\" --corpus synthetic && python -m scripts.seed_demo --db \"$RUNTIME_DB\" --reset && uvicorn server.api:app --host 0.0.0.0 --port 7860 --workers 1"]
+CMD ["sh", "-c", "python -m scripts.build_index --source demo/corpus --db \"$REGULATIONS_DB\" --corpus synthetic && python -m scripts.seed_demo --db \"$RUNTIME_DB\" --reset && uvicorn server.api:app --host 0.0.0.0 --port ${PORT:-7860} --workers 1"]
