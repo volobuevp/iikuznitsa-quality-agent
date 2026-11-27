@@ -11,12 +11,14 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
 import ollama
 
 from backend.config import Settings
+from backend.retrieval.regulations_repository import RegulationsRepository
 
 
 class LLMError(RuntimeError):
@@ -47,6 +49,10 @@ class LLMInvalidResponse(LLMError):
     kind = "invalid_response"
 
 
+class LLMContourError(LLMError):
+    """Нарушение контура: реальный корпус уходит в публичное облако."""
+
+
 @dataclass(frozen=True)
 class LLMUsage:
     prompt_tokens: int = 0
@@ -66,9 +72,40 @@ class LLMResult:
     model: str
 
 
+def is_public_cloud(settings: Settings) -> bool:
+    host = settings.ollama_host.lower()
+    return (
+        bool(settings.ollama_api_key)
+        or "ollama.com" in host
+        or settings.ollama_model.lower().endswith(":cloud")
+    )
+
+
+def assert_contour(settings: Settings) -> None:
+    """Реальный corpus в публичное облако не уходит никогда (0.9.3).
+
+    Проверка fail-closed: старый индекс без метки корпуса считается реальным.
+    Отсутствие индекса не запрещает вызов — отправлять нечего.
+    """
+    if not is_public_cloud(settings):
+        return
+    index = Path(settings.regulations_db)
+    if not index.exists():
+        return
+    corpus = RegulationsRepository(index).corpus_mode()
+    if corpus != "synthetic":
+        raise LLMContourError(
+            "Запрещено: реальный корпус регламентов нельзя отправлять в публичное "
+            f"облако ({settings.ollama_host}, модель {settings.ollama_model}). "
+            "Соберите синтетический демо-индекс (build_index --corpus synthetic) "
+            "или подключите локальную модель."
+        )
+
+
 class OllamaGateway:
     def __init__(self, settings: Settings | None = None, client: Any | None = None) -> None:
         self.settings = settings or Settings.from_env()
+        assert_contour(self.settings)
         self._client = client or self._build_client()
 
     def _build_client(self) -> ollama.Client:
@@ -176,6 +213,9 @@ def _strip_code_fence(text: str) -> str:
 
 __all__ = [
     "LLMConnectionError",
+    "LLMContourError",
+    "assert_contour",
+    "is_public_cloud",
     "LLMError",
     "LLMHTTPError",
     "LLMInvalidResponse",

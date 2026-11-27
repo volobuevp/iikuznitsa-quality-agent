@@ -20,6 +20,14 @@ DEMO_FROM_EMAIL = os.getenv("DEMO_FROM_EMAIL", "navigator@demo.local")
 
 SIMULATION_NOTE = "Тестовый режим демо: письмо не отправлено, сохранено в журнале переписки."
 
+REASON_CODES = (
+    "",
+    "missing_regulation",
+    "conflicting_regulation",
+    "training_need",
+    "retrieval_error",
+)
+
 
 class EscalationService:
     def __init__(self, database: RuntimeDatabase) -> None:
@@ -87,17 +95,26 @@ class EscalationService:
         page: int | None = None,
         relation: str = "supplement",
         author: str = "quality",
+        reason_code: str = "",
+        namespace: str = "global",
     ) -> tuple[MailboxMessage, FaqEntry]:
         """Атомарно: тикет answered, входящее письмо, запись FAQ (2.3).
 
         relation="conflict" не отменяет действующий регламент: запись лишь
         фиксирует расхождение и уходит на повторный анализ Quality (2.5).
         """
+        if reason_code and reason_code not in REASON_CODES:
+            raise ValueError(f"Неизвестная причина обращения: {reason_code}")
         with self.database.transaction() as connection:
             ticket = self.tickets.get(ticket_id, connection=connection)
             if ticket is None:
                 raise ValueError(f"Тикет не найден: {ticket_id}")
             self.tickets.mark_answered(ticket_id, connection=connection)
+            if reason_code:
+                # 3.5: причину подтверждает Quality — в той же транзакции.
+                connection.execute(
+                    "UPDATE tickets SET reason_code = ? WHERE id = ?", (reason_code, ticket_id)
+                )
             letter = self.tickets.add_message(
                 ticket_id=ticket_id,
                 direction="in",
@@ -119,6 +136,7 @@ class EscalationService:
                 source="expert",
                 relation=relation,
                 author=author,
+                namespace=namespace,
                 connection=connection,
             )
         return letter, entry

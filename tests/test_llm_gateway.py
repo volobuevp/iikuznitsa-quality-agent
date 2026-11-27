@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ import pytest
 from backend.config import Settings
 from backend.llm.gateway import (
     LLMConnectionError,
+    LLMContourError,
     LLMHTTPError,
     LLMInvalidResponse,
     LLMRateLimitError,
@@ -49,7 +51,7 @@ def _gateway(client: FakeClient) -> OllamaGateway:
         ollama_model="glm-5.3-flash:cloud",
         ollama_api_key=None,
         ollama_timeout_seconds=40,
-        regulations_db=Path(".runtime/regulations.db"),
+        regulations_db=Path("index-not-built.db"),
         runtime_db=Path(".runtime/runtime.db"),
         max_question_length=2000,
     )
@@ -121,11 +123,73 @@ def test_http_error_keeps_status_code() -> None:
     assert info.value.status_code == 503
 
 
+def _make_index(path: Path, corpus: str | None) -> Path:
+    from backend.retrieval.schema import DDL
+
+    connection = sqlite3.connect(path)
+    connection.executescript(DDL)
+    if corpus:
+        connection.execute("INSERT INTO index_meta (key, value) VALUES ('corpus', ?)", (corpus,))
+    connection.commit()
+    connection.close()
+    return path
+
+
+def _cloud_settings(index: Path) -> Settings:
+    return Settings(
+        ollama_host="http://localhost:11434",
+        ollama_model="glm-5.3-flash:cloud",
+        ollama_api_key=None,
+        ollama_timeout_seconds=40,
+        regulations_db=index,
+        runtime_db=index.with_name("runtime.db"),
+        max_question_length=2000,
+    )
+
+
+def test_real_corpus_with_public_cloud_is_refused(tmp_path: Path) -> None:
+    index = _make_index(tmp_path / "real.db", "real")
+    with pytest.raises(LLMContourError, match="real|реальный"):
+        OllamaGateway(settings=_cloud_settings(index), client=FakeClient("{}"))
+
+
+def test_legacy_index_without_marker_is_treated_as_real(tmp_path: Path) -> None:
+    index = _make_index(tmp_path / "legacy.db", None)
+    with pytest.raises(LLMContourError):
+        OllamaGateway(settings=_cloud_settings(index), client=FakeClient("{}"))
+
+
+def test_synthetic_corpus_may_use_cloud(tmp_path: Path) -> None:
+    index = _make_index(tmp_path / "demo.db", "synthetic")
+    gateway = OllamaGateway(settings=_cloud_settings(index), client=FakeClient('{"answer": "ok"}'))
+    assert gateway.generate_json("Вопрос", SCHEMA).data == {"answer": "ok"}
+
+
+def test_local_model_may_use_real_corpus(tmp_path: Path) -> None:
+    index = _make_index(tmp_path / "real.db", "real")
+    settings = Settings(
+        ollama_host="http://localhost:11434",
+        ollama_model="qwen3.5-4b",
+        ollama_api_key=None,
+        ollama_timeout_seconds=40,
+        regulations_db=index,
+        runtime_db=index.with_name("runtime.db"),
+        max_question_length=2000,
+    )
+    OllamaGateway(settings=settings, client=FakeClient("{}"))
+
+
+def test_missing_index_does_not_block_cloud(tmp_path: Path) -> None:
+    settings = _cloud_settings(tmp_path / "absent.db")
+    OllamaGateway(settings=settings, client=FakeClient("{}"))
+
+
 @pytest.mark.live
-def test_live_smoke_against_ollama() -> None:
+def test_live_smoke_against_ollama(tmp_path: Path) -> None:
     if os.getenv("OLLAMA_LIVE") != "1":
         pytest.skip("Установите OLLAMA_LIVE=1 для живого smoke-теста")
-    gateway = OllamaGateway()
+    settings = _cloud_settings(_make_index(tmp_path / "demo.db", "synthetic"))
+    gateway = OllamaGateway(settings=settings)
     result = gateway.generate_json(
         "Сколько дней в неделе? Верни JSON.", SCHEMA
     )

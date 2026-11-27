@@ -79,6 +79,10 @@ scripts/build_index.py сборка regulations.db из папки DOCX (лок�
 
 Выбран FTS5/BM25, а не векторная БД: корпус — 4 регламента (717 чанков), запросы короткие и терминологичные, а FTS5 не требует сети, GPU и внешних сервисов. Морфология компенсируется стеммингом запроса и префиксным поиском (`"слово"*`); предметный словарь — этап 2.3.
 
+## Контур данных (guard)
+
+Индекс помечается при сборке: `build_index --corpus real|synthetic` пишет `index_meta.corpus`. `OllamaGateway` на старте вызывает `assert_contour()`: если путь вывода публичный (API-ключ, `ollama.com`, модель `:cloud`), а индекс — реальный корпус или без метки, поднимается `LLMContourError`. Отсутствие индекса вызов не блокирует — отправлять нечего. Так «real corpus + public cloud» невозможен по коду, а не по договорённости.
+
 ## LLM gateway
 
 Один клиент `ollama.Client`. Ответ запрашивается с JSON Schema (`format`), но облачная GLM схему **не гарантирует** — поэтому gateway разбирает ```` ```json ````-обёртки и возвращает `LLMResult` (content, data, usage, latency). Ошибки транспорта маппятся в `LLMTimeoutError`, `LLMRateLimitError`, `LLMHTTPError`, `LLMConnectionError`; политика повторной попытки — у вызывающего слоя (2.8).

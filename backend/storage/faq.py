@@ -26,6 +26,7 @@ class FaqStore:
         source: str = "expert",
         relation: str = "supplement",
         author: str = "quality",
+        namespace: str = "global",
         connection=None,
     ) -> FaqEntry:
         if relation not in ("supplement", "conflict"):
@@ -39,6 +40,7 @@ class FaqStore:
             section=section,
             page=page,
             source=source,
+            namespace=namespace,
             relation=relation,
             author=author,
             ticket_id=ticket_id,
@@ -50,8 +52,8 @@ class FaqStore:
         def insert(conn) -> FaqEntry:
             conn.execute(
                 "INSERT INTO faq (id, question, question_norm, answer, document_id, section,"
-                " page, source, relation, author, ticket_id, usage_count, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+                " page, source, namespace, relation, author, ticket_id, usage_count, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
                 (
                     entry.id,
                     entry.question,
@@ -61,6 +63,7 @@ class FaqStore:
                     entry.section,
                     entry.page,
                     entry.source,
+                    entry.namespace,
                     entry.relation,
                     entry.author,
                     entry.ticket_id,
@@ -86,6 +89,7 @@ class FaqStore:
         relation: str = "supplement",
         author: str = "quality",
         source: str = "expert",
+        namespace: str = "global",
         connection=None,
     ) -> FaqEntry:
         """Последний ответ Quality по вопросу становится актуальным.
@@ -98,7 +102,8 @@ class FaqStore:
 
         def run(conn) -> FaqEntry:
             existing = conn.execute(
-                "SELECT * FROM faq WHERE question_norm = ?", (normalize_text(question),)
+                "SELECT * FROM faq WHERE question_norm = ? AND namespace = ?",
+                (normalize_text(question), namespace),
             ).fetchone()
             if existing is None:
                 return self.save(
@@ -111,6 +116,7 @@ class FaqStore:
                     relation=relation,
                     author=author,
                     source=source,
+                    namespace=namespace,
                     connection=conn,
                 )
             conn.execute(
@@ -138,17 +144,18 @@ class FaqStore:
         with self.database.transaction() as conn:
             return run(conn)
 
-    def find_exact(self, question: str) -> FaqEntry | None:
+    def find_exact(self, question: str, *, namespace: str = "global") -> FaqEntry | None:
         connection = self.database.connect()
         try:
             row = connection.execute(
-                "SELECT * FROM faq WHERE question_norm = ?", (normalize_text(question),)
+                "SELECT * FROM faq WHERE question_norm = ? AND namespace = ?",
+                (normalize_text(question), namespace),
             ).fetchone()
         finally:
             connection.close()
         return _faq(row) if row else None
 
-    def search(self, question: str, limit: int = 3) -> tuple[FaqEntry, ...]:
+    def search(self, question: str, limit: int = 3, *, namespace: str = "global") -> tuple[FaqEntry, ...]:
         match = build_match_query(tokenize(question), operator="AND")
         if not match:
             return ()
@@ -156,8 +163,9 @@ class FaqStore:
         try:
             rows = connection.execute(
                 "SELECT f.* FROM faq_fts JOIN faq f ON f.rowid = faq_fts.rowid"
-                " WHERE faq_fts MATCH ? ORDER BY bm25(faq_fts) ASC LIMIT ?",
-                (match, limit),
+                " WHERE faq_fts MATCH ? AND f.namespace = ?"
+                " ORDER BY bm25(faq_fts) ASC LIMIT ?",
+                (match, namespace, limit),
             ).fetchall()
         finally:
             connection.close()
@@ -176,12 +184,19 @@ class FaqStore:
         with self.database.transaction() as conn:
             update(conn)
 
-    def list(self, limit: int = 50) -> tuple[FaqEntry, ...]:
+    def list(self, limit: int = 50, *, namespace: str | None = None) -> tuple[FaqEntry, ...]:
         connection = self.database.connect()
         try:
-            rows = connection.execute(
-                "SELECT * FROM faq ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)
-            ).fetchall()
+            if namespace is None:
+                rows = connection.execute(
+                    "SELECT * FROM faq ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM faq WHERE namespace = ?"
+                    " ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                    (namespace, limit),
+                ).fetchall()
         finally:
             connection.close()
         return tuple(_faq(row) for row in rows)
@@ -197,6 +212,7 @@ def _faq(row) -> FaqEntry:
         row["section"],
         row["page"],
         row["source"],
+        row["namespace"],
         row["relation"],
         row["author"],
         row["ticket_id"],

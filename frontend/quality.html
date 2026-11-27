@@ -55,6 +55,16 @@
                 placeholder="Ссылка на пункт и точная формулировка. Ответ попадёт в базу знаний."></textarea>
             </div>
             <div>
+              <label>Причина обращения (подтверждает Quality)</label>
+              <select name="reason_code">
+                <option value="">не указывать</option>
+                <option value="missing_regulation">регламент неполный</option>
+                <option value="conflicting_regulation">противоречие в регламенте</option>
+                <option value="training_need">нужно обучение</option>
+                <option value="retrieval_error">ошибка поиска</option>
+              </select>
+            </div>
+            <div>
               <label>Тип записи</label>
               <select name="relation">
                 <option value="supplement">Дополнение к регламенту</option>

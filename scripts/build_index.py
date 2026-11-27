@@ -57,6 +57,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default="",
         help="Этап для всех документов (по умолчанию пусто, заполняет этап 1.2)",
     )
+    parser.add_argument(
+        "--corpus",
+        choices=("real", "synthetic"),
+        default="real",
+        help="Тип корпуса: real (боевые регламенты) или synthetic (демо). "
+        "Реальный корпус запрещено отправлять в публичное облако.",
+    )
     parser.add_argument("--json", action="store_true", help="Вывести отчёт в JSON")
     return parser.parse_args(argv)
 
@@ -84,7 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         parsed.append(parse_document_annotated(info))
 
-    stats = RegulationsRepository.rebuild(args.db, parsed)
+    stats = RegulationsRepository.rebuild(args.db, parsed, corpus=args.corpus)
     report = {
         "db": str(stats.path),
         "documents": stats.documents,

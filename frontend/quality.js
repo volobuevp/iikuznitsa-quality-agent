@@ -193,6 +193,7 @@ expertForm.addEventListener("submit", async (event) => {
       ticket_id: form.get("ticket_id"),
       answer: form.get("answer"),
       relation: form.get("relation"),
+      reason_code: form.get("reason_code") || "",
       author: form.get("author") || "quality",
       document_id: form.get("document_id") || "",
       section: form.get("section") || "",

@@ -61,6 +61,7 @@ class FaqEntry:
     section: str
     page: int | None
     source: str
+    namespace: str  # "global" для Quality, session id для публичного демо
     relation: str  # "supplement" | "conflict"
     author: str
     ticket_id: str | None

@@ -8,10 +8,10 @@ regulations index.
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 DDL = """
-PRAGMA user_version = 3;
+PRAGMA user_version = 4;
 
 CREATE TABLE conversations (
     id          TEXT PRIMARY KEY,
@@ -69,6 +69,7 @@ CREATE TABLE faq (
     section       TEXT NOT NULL DEFAULT '',
     page          INTEGER,
     source        TEXT NOT NULL DEFAULT 'expert',
+    namespace     TEXT NOT NULL DEFAULT 'global',
     relation      TEXT NOT NULL DEFAULT 'supplement' CHECK (relation IN ('supplement', 'conflict')),
     author        TEXT NOT NULL DEFAULT 'quality',
     ticket_id     TEXT REFERENCES tickets(id),
@@ -77,7 +78,8 @@ CREATE TABLE faq (
     last_used_at  TEXT
 );
 
-CREATE UNIQUE INDEX faq_question_norm ON faq(question_norm);
+CREATE UNIQUE INDEX faq_question_ns ON faq(question_norm, namespace);
+CREATE INDEX faq_by_namespace ON faq(namespace);
 
 CREATE VIRTUAL TABLE faq_fts USING fts5(
     question_norm,
@@ -129,5 +131,11 @@ MIGRATIONS: dict[int, str] = {
     ALTER TABLE tickets ADD COLUMN reason_code TEXT NOT NULL DEFAULT ''
         CHECK (reason_code IN ('', 'missing_regulation', 'conflicting_regulation',
                                'training_need', 'retrieval_error'));
+    """,
+    3: """
+    ALTER TABLE faq ADD COLUMN namespace TEXT NOT NULL DEFAULT 'global';
+    DROP INDEX IF EXISTS faq_question_norm;
+    CREATE UNIQUE INDEX faq_question_ns ON faq(question_norm, namespace);
+    CREATE INDEX faq_by_namespace ON faq(namespace);
     """,
 }

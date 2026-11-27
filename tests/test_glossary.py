@@ -75,3 +75,26 @@ def test_glossary_does_not_invent_answers(tmp_path: Path):
     service = _service(tmp_path, expected_document)
     augmented = augment_query("через сколько готовится расчёт ТКП") or "расчёт ТКП"
     assert service.search(augmented) == ()
+
+
+def test_official_glossary_terms_are_covered():
+    from backend.agent.glossary import DOMAIN_TERMS
+
+    required = (
+        "знп", "ртз", "гип", "па", "ксуп", "исуп", "опэ", "нмцк", "упд",
+        "ап", "рсп", "пми", "пси", "ss", "tss", "sla", "nda", "rfi", "fte",
+    )
+    missing = [term for term in required if term not in DOMAIN_TERMS]
+    assert not missing, f"в глоссарии нет официальных терминов: {missing}"
+
+
+def test_glossary_expands_key_question():
+    augmented = augment_query("Что нужно для ЗНП и кто такой ГИП?")
+    assert augmented
+    assert "заявка на пресейл" in augmented
+    assert "главный инженер проекта" in augmented
+
+
+def test_ambiguous_preposition_is_not_expanded():
+    # "по" — предлог, а не «программное обеспечение»; расширять нельзя.
+    assert find_domain_terms("по регламенту") == {}

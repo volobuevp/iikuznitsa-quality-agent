@@ -33,7 +33,13 @@ class RegulationsRepository:
 
     # ------------------------------------------------------------------ build
     @classmethod
-    def rebuild(cls, db_path: str | Path, parsed: Sequence[ParsedDocument]) -> IndexStats:
+    def rebuild(
+        cls,
+        db_path: str | Path,
+        parsed: Sequence[ParsedDocument],
+        *,
+        corpus: str = "real",
+    ) -> IndexStats:
         target = Path(db_path)
         target.parent.mkdir(parents=True, exist_ok=True)
         temp = target.with_name(f"{target.name}.tmp-{os.getpid()}")
@@ -43,7 +49,9 @@ class RegulationsRepository:
         try:
             connection = sqlite3.connect(temp)
             try:
-                _write_index(connection, parsed)
+                if corpus not in ("real", "synthetic"):
+                    raise ValueError(f"Неизвестный тип корпуса: {corpus}")
+                _write_index(connection, parsed, corpus)
             finally:
                 connection.close()
             os.replace(temp, target)
@@ -81,6 +89,19 @@ class RegulationsRepository:
             chunks_by_document={row["document_id"]: row["chunk_count"] for row in rows},
         )
 
+    def corpus_mode(self) -> str:
+        """'real', 'synthetic' или 'unknown' (старый индекс без метки)."""
+        connection = self.connect()
+        try:
+            row = connection.execute(
+                "SELECT value FROM index_meta WHERE key = 'corpus'"
+            ).fetchone()
+        except sqlite3.OperationalError:
+            return "unknown"
+        finally:
+            connection.close()
+        return str(row["value"]) if row else "unknown"
+
     def schema_version(self) -> int:
         connection = self.connect()
         try:
@@ -89,9 +110,14 @@ class RegulationsRepository:
             connection.close()
 
 
-def _write_index(connection: sqlite3.Connection, parsed: Iterable[ParsedDocument]) -> None:
+def _write_index(
+    connection: sqlite3.Connection, parsed: Iterable[ParsedDocument], corpus: str
+) -> None:
     connection.executescript(DDL)
     imported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    connection.execute(
+        "INSERT INTO index_meta (key, value) VALUES ('corpus', ?)", (corpus,)
+    )
 
     seen: set[str] = set()
     for document in parsed:

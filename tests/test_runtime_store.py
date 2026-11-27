@@ -235,3 +235,45 @@ def test_repeat_expert_answer_updates_faq_and_keeps_repeats(database: RuntimeDat
     assert entry.answer == "Уточнённый ответ"
     assert entry.usage_count == 2
     assert entry.ticket_id == second_ticket.id
+
+
+def test_faq_namespaces_are_isolated(database: RuntimeDatabase) -> None:
+    store = FaqStore(database)
+    first = store.save("Вопрос про лицензию", "Сессионный ответ", namespace="session-a")
+    store.save("Вопрос про лицензию", "Другой ответ", namespace="session-b")
+
+    assert store.find_exact("Вопрос про лицензию", namespace="session-a").answer == "Сессионный ответ"
+    assert store.find_exact("Вопрос про лицензию", namespace="session-b").answer == "Другой ответ"
+    assert store.find_exact("Вопрос про лицензию", namespace="global") is None
+
+    updated = store.upsert(
+        "Вопрос про лицензию", "Уточнено в A", namespace="session-a"
+    )
+    assert updated.id == first.id
+    assert store.find_exact("Вопрос про лицензию", namespace="session-b").answer == "Другой ответ"
+
+
+def test_expert_lesson_confirms_reason_code(database: RuntimeDatabase) -> None:
+    conversation = ConversationStore(database).create()
+    service = EscalationService(database)
+    ticket, _ = service.escalate(
+        conversation.id, "Сколько готовится расчёт?", "нет в индексе",
+        department="Продажи", reason_code="missing_regulation",
+    )
+
+    service.record_expert_lesson(ticket.id, "5 рабочих дней", reason_code="training_need")
+
+    assert service.tickets.get(ticket.id).reason_code == "training_need"
+
+
+def test_unknown_reason_code_rolls_back_lesson(database: RuntimeDatabase) -> None:
+    conversation = ConversationStore(database).create()
+    service = EscalationService(database)
+    ticket, _ = service.escalate(conversation.id, "Вопрос", "нет в индексе")
+
+    with pytest.raises(ValueError):
+        service.record_expert_lesson(ticket.id, "Ответ", reason_code="invented")
+
+    assert service.tickets.get(ticket.id).status == "open"
+    assert len(service.tickets.mailbox()) == 1
+    assert FaqStore(database).list() == ()

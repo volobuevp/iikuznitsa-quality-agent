@@ -8,6 +8,7 @@ import pytest
 from backend.document.docx_reader import parse_document
 from backend.document.models import DocumentInfo
 from backend.retrieval.regulations_repository import RegulationsRepository
+from backend.retrieval.schema import SCHEMA_VERSION
 from tests import docx_factory as f
 
 
@@ -42,7 +43,7 @@ def test_rebuild_reports_counts_and_indexes_text(tmp_path: Path) -> None:
     assert stats.chunks == 4
     assert stats.chunks_by_document == {"a": 2, "b": 2}
     repo = RegulationsRepository(db)
-    assert repo.schema_version() == 1
+    assert repo.schema_version() == SCHEMA_VERSION
     assert _fts_ids(repo, '"расчет"') == ["a:1.1"]
 
 

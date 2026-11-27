@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
@@ -28,6 +29,8 @@ class ExpertLessonIn(BaseModel):
     ticket_id: str
     answer: str = Field(min_length=1, max_length=5_000)
     relation: str = "supplement"
+    reason_code: Literal["", "missing_regulation", "conflicting_regulation", "training_need", "retrieval_error"] = ""
+    namespace: str = "global"
     document_id: str = ""
     section: str = ""
     page: int | None = None
@@ -87,8 +90,8 @@ def mailbox(limit: int = 100) -> dict:
 
 
 @router.get("/faq")
-def faq(limit: int = 100) -> dict:
-    entries = FaqStore(_database()).list(limit=max(1, min(limit, 500)))
+def faq(limit: int = 100, namespace: str | None = None) -> dict:
+    entries = FaqStore(_database()).list(limit=max(1, min(limit, 500)), namespace=namespace)
     return {
         "faq": [
             {
@@ -100,6 +103,7 @@ def faq(limit: int = 100) -> dict:
                 "page": e.page,
                 "relation": e.relation,
                 "author": e.author,
+                "namespace": e.namespace,
                 "ticket_id": e.ticket_id,
                 "usage_count": e.usage_count,
                 "created_at": e.created_at,
@@ -123,12 +127,16 @@ def expert_lesson(payload: ExpertLessonIn) -> dict:
             page=payload.page,
             relation=payload.relation,
             author=payload.author,
+            reason_code=payload.reason_code,
+            namespace=payload.namespace,
         )
     except ValueError as error:
         raise HTTPException(404, str(error)) from error
     return {
         "faq_id": entry.id,
         "relation": entry.relation,
+        "namespace": entry.namespace,
+        "reason_code": payload.reason_code,
         "mailbox_id": letter.id,
         "ticket_id": payload.ticket_id,
     }

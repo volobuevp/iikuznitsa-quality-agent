@@ -7,10 +7,15 @@ single source of truth and can be rebuilt atomically at any time.
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 DDL = """
-PRAGMA user_version = 1;
+PRAGMA user_version = 2;
+
+CREATE TABLE index_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 
 CREATE TABLE documents (
     document_id   TEXT PRIMARY KEY,
