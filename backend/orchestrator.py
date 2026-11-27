@@ -19,6 +19,7 @@ from backend.agent.drafter import (
     ANSWER,
     INSUFFICIENT,
     Drafter,
+    DraftResult,
     DraftUnavailable,
 )
 from backend.agent.verifier import SourceRef, Verifier
@@ -93,8 +94,11 @@ class Orchestrator:
             self._remember(conversation_id, question, outcome, outcome_text)
             return outcome
 
-        hits = self._retrieve(self._composite_after_clarify(conversation_id, question))
-        return self._route(conversation_id, question, hits)
+        # 3.2: после уточнения drafter/verifier/тикет видят полный контекст
+        # (исходный вопрос + уточнение), история пользователя хранит raw-ответ.
+        effective_question = self._composite_after_clarify(conversation_id, question)
+        hits = self._retrieve(effective_question)
+        return self._route(conversation_id, effective_question, hits, raw_question=question)
 
     def process_expert_answer(
         self,
@@ -175,8 +179,13 @@ class Orchestrator:
         return hits
 
     def _route(
-        self, conversation_id: str, question: str, hits: Sequence[SearchHit]
+        self,
+        conversation_id: str,
+        question: str,
+        hits: Sequence[SearchHit],
+        raw_question: str | None = None,
     ) -> AnswerOutcome:
+        raw_question = raw_question or question
         try:
             draft = self._drafter.draft(question, hits)
         except DraftUnavailable:
@@ -205,13 +214,13 @@ class Orchestrator:
         if draft.kind == AMBIGUOUS:
             used = self._clarifications_used(conversation_id)
             if used >= MAX_CLARIFICATIONS:
-                return self._choices(conversation_id, question, hits)
+                return self._choices(conversation_id, raw_question, question, hits)
             outcome = AnswerOutcome(
                 kind=KIND_CLARIFY,
                 text=draft.clarify_question,
                 clarifications_left=MAX_CLARIFICATIONS - used - 1,
             )
-            self._remember(conversation_id, question, outcome, outcome.text)
+            self._remember(conversation_id, raw_question, outcome, outcome.text)
             return outcome
 
         verified = self._verifier.verify(question, draft, hits)
@@ -233,19 +242,20 @@ class Orchestrator:
                 conflict_groups=groups,
                 ticket=ticket,
             )
-            self._remember(conversation_id, question, outcome, text)
+            self._remember(conversation_id, raw_question, outcome, text)
             return outcome
 
         outcome = AnswerOutcome(
             kind=KIND_ANSWERED, text=text, sources=verified.sources, conflict_groups=()
         )
-        self._remember(conversation_id, question, outcome, text)
+        self._remember(conversation_id, raw_question, outcome, text)
         return outcome
 
     def _choices(
-        self, conversation_id: str, question: str, hits: Sequence[SearchHit]
+        self, conversation_id: str, raw_question: str, question: str, hits: Sequence[SearchHit]
     ) -> AnswerOutcome:
         """Two clarifications exhausted: sourced variants, no averaging, no invention."""
+        del question  # варианты уже подобраны retrieval'ом по композиту
         chosen = tuple(hits)[:CHOICES_LIMIT]
         variants = [
             (f"{hit.document_title} [{hit.directorate}/{hit.stage}] "
@@ -256,13 +266,16 @@ class Orchestrator:
         outcome = AnswerOutcome(
             kind=KIND_CHOICES, text=text, choice_texts=tuple(variants)
         )
-        self._remember(conversation_id, question, outcome, text)
+        self._remember(conversation_id, raw_question, outcome, text)
         return outcome
 
-    def _escalate(self, conversation_id: str, question: str, reason: str) -> AnswerOutcome:
+    def _escalate(
+        self, conversation_id: str, question: str, reason: str, raw_question: str | None = None
+    ) -> AnswerOutcome:
+        raw_question = raw_question or question
         ticket, letter = self._escalation.escalate(conversation_id, question, reason=reason)
         outcome = AnswerOutcome(kind=KIND_ESCALATED, text=_REJECTION_TEXT, ticket=ticket)
-        self._remember(conversation_id, question, outcome, _REJECTION_TEXT)
+        self._remember(conversation_id, raw_question, outcome, _REJECTION_TEXT)
         return outcome
 
     def _remember(
@@ -278,11 +291,17 @@ class Orchestrator:
         self._conversations.add_message(conversation_id, "assistant", text, meta_json=json.dumps(meta))
 
     def _clarifications_used(self, conversation_id: str) -> int:
-        return sum(
-            1
-            for message in self._conversations.messages(conversation_id)
-            if message.role == "assistant"
-        )
+        count = 0
+        for message in self._conversations.messages(conversation_id):
+            if message.role != "assistant":
+                continue
+            try:
+                meta = json.loads(message.meta_json or "{}")
+            except json.JSONDecodeError:
+                continue
+            if meta.get("kind") == KIND_CLARIFY:
+                count += 1
+        return count
 
     def _conflict_groups(self, sources: Sequence[SourceRef]) -> tuple[str, ...]:
         groups: set[str] = set()

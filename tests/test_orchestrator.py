@@ -129,6 +129,52 @@ def test_direct_answer(tmp_path):
     assert messages[0].content == QUESTION
 
 
+def test_clarify_composite_reaches_drafter(tmp_path):
+    """После уточнения drafter видит исходный вопрос И ответ пользователя."""
+    stubs = _Stubs()
+    hit = _hit()
+    stubs.remember_draft(
+        DraftResult(kind=AMBIGUOUS, clarify_question="Для какого управления: ТД, ИБ или ДБРЦТ?")
+    )
+    stubs.remember_draft(
+        DraftResult(kind=ANSWER, answer="Ответ", source_ids=("doc_dbrtst:10.1",), quotes=(QUOTE,))
+    )
+    stubs.verifier_result(VerificationResult(True, "Ответ", sources=(_source_ref(hit, QUOTE),)))
+    agent = _orchestrator_with(stubs, tmp_path, hits=(hit,))
+    session = agent.create_session()
+
+    agent.ask(session, "Как быстро назначат РП?")
+    assert len(stubs.drafter_questions) == 1
+    agent.ask(session, "в ДБРЦТ")
+
+    second = stubs.drafter_questions[1]
+    assert "Как быстро назначат РП?" in second  # исходный вопрос сохранён
+    assert "в ДБРЦТ" in second                  # ответ пользователя передан
+
+    # raw-ответ в истории, служебный композит в неё не попадает
+    messages = session_messages(agent, session)
+    assert messages[-2].content == "в ДБРЦТ"
+
+    # счёт уточнений: только meta kind=CLARIFY, обычный ответ не тратит лимит
+    assert agent._clarifications_used(session) == 1
+
+
+def test_answer_does_not_burn_clarify_budget(tmp_path):
+    stubs = _Stubs()
+    hit = _hit()
+    stubs.remember_draft(
+        DraftResult(kind=ANSWER, answer="Ответ", source_ids=("doc_dbrtst:10.1",), quotes=(QUOTE,))
+    )
+    stubs.verifier_result(VerificationResult(True, "Ответ", sources=(_source_ref(hit, QUOTE),)))
+    stubs.remember_draft(DraftResult(kind=AMBIGUOUS, clarify_question="Для какого управления?"))
+    agent = _orchestrator_with(stubs, tmp_path, hits=(hit,))
+    session = agent.create_session()
+    assert agent.ask(session, "За сколько готовится расчёт?").kind == "ANSWERED"
+    outcome = agent.ask(session, "а по ИБ?")  # уточнение после ответа — бюджет не потрачен
+    assert outcome.kind == "CLARIFY"
+    assert outcome.clarifications_left == 1
+
+
 def test_two_clarifications_then_choices(tmp_path):
     stubs = _Stubs()
     hit = _hit()
