@@ -29,6 +29,7 @@ from backend.storage.database import RuntimeDatabase
 from backend.storage.faq import FaqStore
 from backend.storage.mail import EscalationService
 from backend.storage.models import FaqEntry, Ticket
+from backend.storage.usage import UsageStore
 
 MAX_CLARIFICATIONS = 2
 CHOICES_LIMIT = 3
@@ -69,6 +70,7 @@ class Orchestrator:
         self._conversations = ConversationStore(database)
         self._faq = FaqStore(database)
         self._escalation = EscalationService(database)
+        self._usage = UsageStore(database)
         self._retrieval = retrieval
         self._drafter = drafter
         self._verifier = verifier
@@ -122,6 +124,25 @@ class Orchestrator:
         return AnswerOutcome(kind="LEARNED", text=entry.answer, ticket=ticket, faq_hit=entry)
 
     # ------------------------------------------------------------- internals
+    def _log_llm_usage(self, draft) -> None:
+        if not (draft.prompt_tokens or draft.completion_tokens or draft.latency_ms):
+            return  # короткое замыкание без LLM — в экономике счётчик не трогаем
+        self._usage.add(
+            kind="llm",
+            prompt_tokens=draft.prompt_tokens,
+            completion_tokens=draft.completion_tokens,
+            latency_ms=draft.latency_ms,
+        )
+
+    def _log_verifier_usage(self, verified) -> None:
+        if verified.prompt_tokens or verified.completion_tokens or verified.latency_ms:
+            self._usage.add(
+                kind="llm",
+                prompt_tokens=verified.prompt_tokens,
+                completion_tokens=verified.completion_tokens,
+                latency_ms=verified.latency_ms,
+            )
+
     def _retrieve(self, question: str) -> tuple[SearchHit, ...]:
         hits = self._retrieval.search(question)
         if hits:
@@ -140,6 +161,7 @@ class Orchestrator:
             draft = self._drafter.draft(question, hits)
         except DraftUnavailable:
             return self._escalate(conversation_id, question, reason="llm_unavailable")
+        self._log_llm_usage(draft)
 
         if draft.kind == INSUFFICIENT:
             return self._escalate(conversation_id, question, reason="no_regulation_match")
@@ -156,6 +178,7 @@ class Orchestrator:
             return outcome
 
         verified = self._verifier.verify(question, draft, hits)
+        self._log_verifier_usage(verified)
         if not verified.accepted:
             return self._escalate(conversation_id, question, reason=verified.reason or "verification_failed")
 

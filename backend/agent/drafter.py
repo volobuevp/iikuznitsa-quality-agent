@@ -46,6 +46,9 @@ class DraftResult:
     clarify_question: str = ""
     source_ids: tuple[str, ...] = field(default_factory=tuple)
     quotes: tuple[str, ...] = field(default_factory=tuple)
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    latency_ms: int = 0
 
 
 class DraftUnavailable(RuntimeError):
@@ -86,12 +89,24 @@ def _build_prompt(question: str, hits: Sequence) -> str:
     )
 
 
-def _sanitize(data: dict[str, Any], valid_ids: set[str]) -> DraftResult | None:
+def _sanitize(
+    data: dict[str, Any],
+    valid_ids: set[str],
+    *,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    latency_ms: int = 0,
+) -> DraftResult | None:
     kind = data.get("kind")
     if kind not in _KINDS:
         return None
     if kind == INSUFFICIENT:
-        return DraftResult(kind=INSUFFICIENT)
+        return DraftResult(
+            kind=INSUFFICIENT,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            latency_ms=latency_ms,
+        )
     source_ids = tuple(sid for sid in data.get("source_ids", []) if sid in valid_ids)
     quotes = tuple(q for q in data.get("quotes", []) if isinstance(q, str) and q.strip())
     if kind == ANSWER and (not source_ids or not quotes):
@@ -102,6 +117,9 @@ def _sanitize(data: dict[str, Any], valid_ids: set[str]) -> DraftResult | None:
         clarify_question=(data.get("clarify_question") or "").strip(),
         source_ids=source_ids,
         quotes=quotes,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        latency_ms=latency_ms,
     )
 
 
@@ -127,7 +145,13 @@ class Drafter:
             except LLMError as exc:
                 last_error = f"LLM недоступна: {exc}"
                 continue
-            sanitized = _sanitize((result.data or {}), valid_ids)
+            sanitized = _sanitize(
+                (result.data or {}),
+                valid_ids,
+                prompt_tokens=result.usage.prompt_tokens,
+                completion_tokens=result.usage.completion_tokens,
+                latency_ms=result.latency_ms,
+            )
             if sanitized is not None:
                 return sanitized
             last_error = "модель не дала структурно проверяемый черновик"

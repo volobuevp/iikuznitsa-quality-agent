@@ -116,5 +116,15 @@ def test_metrics_shape(client):
     session = client.post("/sessions").json()["session_id"]
     client.post("/questions", json={"session_id": session, "question": QUESTION})
     body = client.get("/metrics").json()
-    assert {"conversations", "messages", "faq_entries", "faq_reuses", "tickets_open", "llm_tokens"} <= set(body)
+    assert {
+        "conversations", "messages", "verified_answers", "saved_hours",
+        "faq_entries", "faq_reuses", "tickets_open", "llm_tokens",
+    } <= set(body)
     assert body["conversations"] >= 1 and body["messages"] >= 2
+    assert body["verified_answers"] >= 1
+    assert body["saved_hours"] == 0.5  # консервативная нижняя граница
+    tokens = body["llm_tokens"]
+    # drafter (10+20) + verdict (5+2) — фактические токены из usage-events
+    assert tokens["requests"] == 2
+    assert tokens["prompt_tokens"] == 15 and tokens["completion_tokens"] == 22
+    assert tokens["cost_missing_rows"] == 2  # тариф не подтверждён: «н/д», не 0 ₽

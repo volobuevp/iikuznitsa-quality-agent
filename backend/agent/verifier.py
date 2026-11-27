@@ -69,6 +69,9 @@ class VerificationResult:
     answer: str = ""
     sources: tuple[SourceRef, ...] = field(default_factory=tuple)
     reason: str | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    latency_ms: int = 0
 
 
 class Verifier:
@@ -97,11 +100,16 @@ class Verifier:
         if _numbers(draft.answer) - evidence_numbers:
             return VerificationResult(False, reason=_NUMBER_MISMATCH)
 
-        verdict = self._verdict(question, draft)
+        verdict, usage, latency_ms = self._verdict(question, draft)
         if verdict is None:
             return VerificationResult(False, reason=_VERIFIER_FAILED)
+        usage_kwargs = {
+            "prompt_tokens": usage.prompt_tokens,
+            "completion_tokens": usage.completion_tokens,
+            "latency_ms": latency_ms,
+        }
         if verdict["verdict"] != "SUPPORTED":
-            return VerificationResult(False, reason=_LLM_UNSUPPORTED)
+            return VerificationResult(False, reason=_LLM_UNSUPPORTED, **usage_kwargs)
 
         sources = tuple(
             SourceRef(
@@ -118,9 +126,9 @@ class Verifier:
             for quote in draft.quotes
             if _collapse(quote) in cited[sid]
         )
-        return VerificationResult(True, answer=draft.answer, sources=sources)
+        return VerificationResult(True, answer=draft.answer, sources=sources, **usage_kwargs)
 
-    def _verdict(self, question: str, draft: DraftResult) -> dict[str, Any] | None:
+    def _verdict(self, question: str, draft: DraftResult):
         prompt = "\n\n".join(
             (
                 f"Вопрос: {question}",
@@ -130,6 +138,10 @@ class Verifier:
                 'Верни JSON: {"verdict": "SUPPORTED" или "UNSUPPORTED", "reason": "..."}',
             )
         )
+        from backend.llm.gateway import LLMUsage
+
+        empty = LLMUsage(0, 0)
+        best_usage, best_latency = empty, 0
         for _ in range(2):  # initial attempt + exactly one retry (etapa 2.8)
             try:
                 result = self._gateway.generate_json(
@@ -137,6 +149,7 @@ class Verifier:
                 )
             except LLMError:
                 continue
+            best_usage, best_latency = result.usage, result.latency_ms
             if result.data and result.data.get("verdict") in ("SUPPORTED", "UNSUPPORTED"):
-                return result.data
-        return None
+                return result.data, best_usage, best_latency
+        return None, best_usage, best_latency

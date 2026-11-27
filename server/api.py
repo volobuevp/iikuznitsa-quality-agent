@@ -162,11 +162,20 @@ def metrics() -> dict:
             "SELECT COUNT(*) FROM tickets WHERE status = 'open'"
         ).fetchone()[0]
         messages_total = connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+        verified_answers = connection.execute(
+            "SELECT COUNT(*) FROM messages WHERE role = 'assistant' AND meta_json LIKE '%ANSWERED%'"
+        ).fetchone()[0]
     finally:
         connection.close()
+    # 4.4: консервативная экономия — нижняя граница «30 мин–2 ч на вопрос»,
+    # только verified answers; FAQ без LLM считаем отдельно.
+    saved_hours = round(verified_answers * 0.5, 1)
     return {
         "conversations": conversations_total,
         "messages": messages_total,
+        "verified_answers": verified_answers,
+        "saved_hours": saved_hours,
+        "saved_hours_basis": "30 мин/вопрос, нижняя граница «30 мин–2 ч», только verified answers",
         "faq_entries": faq_total,
         "faq_reuses": faq_reused,
         "tickets_open": tickets_open,
