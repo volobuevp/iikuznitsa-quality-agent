@@ -43,6 +43,7 @@ Copy-Item .env.example .env
 
 - [Архитектура](docs/architecture.md)
 - [Описание продукта](docs/product.md)
+- [Модели и тариф](docs/models.md)
 - [Сторонние компоненты](docs/third-party.md)
 - [Отчёт по тестам](docs/test-report.md)
 
