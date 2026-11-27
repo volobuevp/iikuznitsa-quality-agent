@@ -37,6 +37,13 @@ Copy-Item .env.example .env
 
 Локальный Ollama должен быть запущен и авторизован (`ollama signin`) либо задан `OLLAMA_HOST`/`OLLAMA_API_KEY` для облака. Реальные регламенты в репозиторий не входят; тесты используют синтетические DOCX.
 
+Демо-данные и «Пульс качества»:
+
+```powershell
+.\venv\Scripts\python.exe -m scripts.seed_demo --reset
+.\venv\Scripts\python.exe -m scripts.quality_pulse --demo
+```
+
 Живой тест модели: `$env:OLLAMA_LIVE="1"; .\venv\Scripts\python.exe -m pytest -m live -o addopts=""`.
 
 ## Документация
@@ -56,5 +63,7 @@ backend/retrieval/     индекс, нормализация, BM25, RetrievalSe
 backend/llm/           Ollama gateway
 backend/storage/       runtime.db: диалоги, тикеты, FAQ, usage
 scripts/build_index.py сборка индекса из папки DOCX
+scripts/seed_demo.py  демонстрационные данные для «Пульса качества»
+scripts/quality_pulse.py  отчёт: управления, причины, три решения
 tests/                 pytest (+ синтетические DOCX без зависимостей)
 ```

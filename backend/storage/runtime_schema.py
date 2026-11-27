@@ -8,10 +8,10 @@ regulations index.
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 DDL = """
-PRAGMA user_version = 2;
+PRAGMA user_version = 3;
 
 CREATE TABLE conversations (
     id          TEXT PRIMARY KEY,
@@ -37,6 +37,10 @@ CREATE TABLE tickets (
     conversation_id TEXT NOT NULL REFERENCES conversations(id),
     question        TEXT NOT NULL,
     reason          TEXT NOT NULL DEFAULT '',
+    department      TEXT NOT NULL DEFAULT '',
+    reason_code     TEXT NOT NULL DEFAULT '' CHECK (reason_code IN (
+                        '', 'missing_regulation', 'conflicting_regulation',
+                        'training_need', 'retrieval_error')),
     status          TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'answered', 'closed')),
     created_at      TEXT NOT NULL,
     answered_at     TEXT
@@ -119,5 +123,11 @@ MIGRATIONS: dict[int, str] = {
     ALTER TABLE faq ADD COLUMN relation TEXT NOT NULL DEFAULT 'supplement'
         CHECK (relation IN ('supplement', 'conflict'));
     ALTER TABLE faq ADD COLUMN author TEXT NOT NULL DEFAULT 'quality';
+    """,
+    2: """
+    ALTER TABLE tickets ADD COLUMN department TEXT NOT NULL DEFAULT '';
+    ALTER TABLE tickets ADD COLUMN reason_code TEXT NOT NULL DEFAULT ''
+        CHECK (reason_code IN ('', 'missing_regulation', 'conflicting_regulation',
+                               'training_need', 'retrieval_error'));
     """,
 }

@@ -27,9 +27,24 @@ class EscalationService:
         self.tickets = TicketStore(database)
         self.faq = FaqStore(database)
 
-    def escalate(self, conversation_id: str, question: str, reason: str) -> tuple[Ticket, MailboxMessage]:
+    def escalate(
+        self,
+        conversation_id: str,
+        question: str,
+        reason: str,
+        *,
+        department: str = "",
+        reason_code: str = "",
+    ) -> tuple[Ticket, MailboxMessage]:
         with self.database.transaction() as connection:
-            ticket = self.tickets.open(conversation_id, question, reason, connection=connection)
+            ticket = self.tickets.open(
+                conversation_id,
+                question,
+                reason,
+                department=department,
+                reason_code=reason_code,
+                connection=connection,
+            )
             letter = self.tickets.add_message(
                 ticket_id=ticket.id,
                 direction="out",

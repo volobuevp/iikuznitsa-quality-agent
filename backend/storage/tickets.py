@@ -19,6 +19,8 @@ class TicketStore:
         question: str,
         reason: str = "",
         *,
+        department: str = "",
+        reason_code: str = "",
         connection=None,
     ) -> Ticket:
         def insert(conn) -> Ticket:
@@ -33,16 +35,21 @@ class TicketStore:
                 status="open",
                 created_at=utcnow(),
                 answered_at=None,
+                department=department,
+                reason_code=reason_code,
             )
             conn.execute(
-                "INSERT INTO tickets (id, number, conversation_id, question, reason, status, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO tickets (id, number, conversation_id, question, reason,"
+                " department, reason_code, status, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     ticket.id,
                     ticket.number,
                     ticket.conversation_id,
                     ticket.question,
                     ticket.reason,
+                    ticket.department,
+                    ticket.reason_code,
                     ticket.status,
                     ticket.created_at,
                 ),
@@ -179,6 +186,8 @@ def _ticket(row) -> Ticket:
         row["status"],
         row["created_at"],
         row["answered_at"],
+        row["department"],
+        row["reason_code"],
     )
 
 

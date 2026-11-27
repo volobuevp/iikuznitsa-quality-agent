@@ -29,6 +29,8 @@ backend/
     faq.py             FAQ экспертов: точный поиск и FTS
     usage.py           токены/латентность/стоимость
     mail.py            EscalationService: письмо службе качества (simulated)
+  report/
+    quality_pulse.py   агрегация обращений: управления, причины, три решения
 scripts/build_index.py сборка regulations.db из папки DOCX (локально)
 ```
 
@@ -63,6 +65,8 @@ scripts/build_index.py сборка regulations.db из папки DOCX (лок�
 - `faq` — подтверждённые экспертом ответы: `relation` (`supplement`/`conflict`), `author`, `ticket_id`, `document_id`/`section`/`page`; `question_norm` уникален, FTS `faq_fts` с триггерами. Сохранение урока атомарно: `EscalationService.record_expert_lesson()` в одной транзакции переводит тикет в `answered`, пишет входящее письмо и запись FAQ; `conflict` фиксирует расхождение, но не отменяет действующий регламент.
 - Схема версионируется миграциями (`MIGRATIONS` в `runtime_schema.py`), база создаётся сама при первом соединении (`RuntimeDatabase.connect`).
 - `usage_events` — токены, латентность, стоимость; `NULL` стоимости означает «н/д», а не 0 ₽.
+- `tickets.department` и `tickets.reason_code` — управление и подтверждённая Quality причина (`missing_regulation`, `conflicting_regulation`, `training_need`, `retrieval_error`); «Пульс качества» сворачивает их в три действия: обновить регламент, обучить подразделение, исправить поиск.
+- Демо-данные (`scripts/seed_demo.py`) помечаются `user_label='demodata'`; отчёт печатается с плашкой «ДЕМОНСТРАЦИОННЫЕ ДАННЫЕ».
 
 ## Retrieval без эмбеддингов
 

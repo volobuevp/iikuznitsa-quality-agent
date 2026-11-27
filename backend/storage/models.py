@@ -33,6 +33,8 @@ class Ticket:
     status: str
     created_at: str
     answered_at: str | None
+    department: str = ""
+    reason_code: str = ""
 
 
 @dataclass(frozen=True)
