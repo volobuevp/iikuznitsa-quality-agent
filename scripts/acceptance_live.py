@@ -12,6 +12,7 @@ Live-LLM расход минимален; кейсы 9.7/9.12/9.14 — зона 
 from __future__ import annotations
 
 import json
+import os
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -163,24 +164,44 @@ def c98(agent: Orchestrator) -> tuple[AnswerOutcome, list[str]]:
     return outcome, problems or []
 
 
-def c99(agent: Orchestrator) -> tuple[AnswerOutcome, list[str]]:
+_GROUP_START = "DBRCT:start-without-contract-8.4-vs-8.5-8.7"
+_GROUP_PROJECT = "DBRCT:project-creation-10.1-vs-10.2.1"
+
+
+def _conflict_case(agent: Orchestrator, question: str, follow_up: str, expected_group: str):
+    """Общий ход для 4.6: обе нормы + эскалация строго своей группы."""
     session = agent.create_session()
-    outcome = agent.ask(
-        session,
-        "Можно ли начать работы без договора в ДБРЦТ и когда создавать проект: после договора или после сметы?",
-    )
+    outcome = agent.ask(session, question)
     if outcome.kind == "CLARIFY":  # уточнение — обязательный ход диалога
-        outcome = agent.ask(session, "ДБРЦТ, без договора и после подписания")
+        outcome = agent.ask(session, follow_up)
     problems: list[str] = []
     if outcome.kind not in ("ANSWERED", "ESCALATED"):
         problems.append(f"kind={outcome.kind}, ожидались ANSWERED/ESCALATED")
-    if not outcome.conflict_groups:
-        problems.append("конфликтная группа не распознана")
+    if expected_group not in outcome.conflict_groups:
+        problems.append(f"конфликтная группа не распознана: {outcome.conflict_groups}")
     if outcome.kind == "ANSWERED" and outcome.ticket is None:
         problems.append("авто-тикет по конфликту не открыт")
     if outcome.kind == "ANSWERED" and "Автоматический выбор не сделан" not in outcome.text:
         problems.append("нет пометки про автовыбор")
     return outcome, problems or []
+
+
+def c99a(agent: Orchestrator):
+    return _conflict_case(
+        agent,
+        "Можно ли начать работы в ДБРЦТ до подписания договора?",
+        "ДБРЦТ, именно запуск работ без договора",
+        expected_group=_GROUP_START,
+    )
+
+
+def c99b(agent: Orchestrator):
+    return _conflict_case(
+        agent,
+        "Когда создавать проект в ДБРЦТ: после подписания договора или после согласования сметы?",
+        "ДБРЦТ, момент создания проекта",
+        expected_group=_GROUP_PROJECT,
+    )
 
 
 def c910(agent: Orchestrator) -> tuple[AnswerOutcome, AnswerOutcome, AnswerOutcome]:
@@ -219,12 +240,22 @@ CASES = [
     Case("9.5", "«Как быстро назначат РП» -> уточнение -> 12 часов", c95, lambda s: s[0][1]),
     Case("9.6", "«Сколько готовится расчёт» -> уточнения управления", c96, lambda s: s[0][1]),
     Case("9.8", "Премия -> честный отказ + тикет", c98, lambda s: s[0][1]),
-    Case("9.9", "Противоречия ДБРЦТ -> обе нормы + эскалация", c99, lambda s: s[0][1]),
+    Case("4.6a", "Конфликт 8.4<->8.5-8.7: старт без договора", c99a, lambda s: s[0][1]),
+    Case("4.6b", "Конфликт 10.1<->10.2.1: создание проекта", c99b, lambda s: s[0][1]),
     Case("9.11", "Закрытие проектов: процедуры не смешиваются", c911, lambda s: s[0][1]),
 ]
 
 
 def main() -> int:
+    # 0.9.3: реальные chunks никогда не идут в публичную LLM. Live-прогон по
+    # реальному корпусу — только осознанным флагом в разрешённом контуре.
+    if os.environ.get("ACCEPTANCE_REAL_LIVE") != "1":
+        print(
+            "⛔ Live-приёмка по реальному корпусу выключена (0.9.3: real chunks не "
+            "покидают локальный контур). Для осознанного запуска: "
+            "ACCEPTANCE_REAL_LIVE=1 python -m scripts.acceptance_live"
+        )
+        return 3
     agent = _agent()
     report = {"started": datetime.now(timezone.utc).isoformat(), "cases": []}
     for case in CASES:

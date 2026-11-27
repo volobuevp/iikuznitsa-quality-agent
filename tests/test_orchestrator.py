@@ -84,8 +84,8 @@ class _Stubs:
 
 def _orchestrator_with(stubs: _Stubs, tmp_path, hits=()):
     class _Drafter:
-        def draft(self, question, given):
-            stubs.drafter_questions.append(question)
+        def draft(self, question, given, feedback=None):
+            stubs.drafter_questions.append((question, feedback))
             return stubs.drafts.pop(0)
 
     class _Verifier:
@@ -147,7 +147,7 @@ def test_clarify_composite_reaches_drafter(tmp_path):
     assert len(stubs.drafter_questions) == 1
     agent.ask(session, "в ДБРЦТ")
 
-    second = stubs.drafter_questions[1]
+    second = stubs.drafter_questions[1][0]
     assert "Как быстро назначат РП?" in second  # исходный вопрос сохранён
     assert "в ДБРЦТ" in second                  # ответ пользователя передан
 
@@ -258,4 +258,114 @@ def test_expert_answer_fills_faq_and_repeat_is_instant(tmp_path):
     assert repeat.kind == KIND_FAQ
     assert repeat.faq_hit.source == "expert"
     # Zero LLM on the repeat: the only draft call was the very first escalation.
-    assert stubs.drafter_questions == ["Можно ли начать работы без договора?"]
+    assert stubs.drafter_questions == [("Можно ли начать работы без договора?", None)]
+
+
+def test_faq_supplement_repeat_is_marked_quality(tmp_path):
+    """2.4: повторный вопрос без LLM — с пометкой Quality и ссылкой на регламент."""
+    stubs = _Stubs()
+    hit = _hit()
+    stubs.remember_draft(DraftResult(kind=INSUFFICIENT))
+    agent = _orchestrator_with(stubs, tmp_path, hits=())
+    session = agent.create_session()
+    escalated = agent.ask(session, "когда премия?")
+    assert escalated.kind == KIND_ESCALATED
+    learned = agent.process_expert_answer(
+        escalated.ticket.id, "Премия не предусмотрена.",
+        document_id="doc_dbrtst", section="18", page=5,
+    )
+    assert learned.kind == "LEARNED"
+
+    repeat = agent.ask(agent.create_session(), "когда премия?")
+    assert repeat.kind == KIND_FAQ
+    assert "[Дополнено Quality]" in repeat.text
+    assert repeat.sources, "FAQ-дополнение обязано нести ссылку на регламент"
+    assert repeat.sources[0].section == "18"
+
+
+def test_faq_conflict_never_answered_as_expert(tmp_path):
+    """2.5/4.9: conflict-запись не возвращается как обычный FAQ_HIT."""
+    stubs = _Stubs()
+    stubs.remember_draft(DraftResult(kind=INSUFFICIENT))
+    agent = _orchestrator_with(stubs, tmp_path, hits=())
+    session = agent.create_session()
+    escalated = agent.ask(session, "какой срок старта без договора?")
+    agent.process_expert_answer(
+        escalated.ticket.id, "Норма 8.4 требует договора; норма 8.5 допускает письмо.",
+        document_id="doc_dbrtst", section="8.4", page=5,
+        relation="conflict", reason_code="conflicting_regulation",
+    )
+    new_session = agent.create_session()
+    outcome = agent.ask(new_session, "какой срок старта без договора?")
+    assert outcome.kind != KIND_FAQ
+    assert outcome.kind == KIND_ESCALATED
+    assert outcome.ticket is not None
+    assert outcome.ticket.reason.startswith("conflict-recheck:")
+    assert "нормой остаётся" in outcome.text
+    assert "8.4" in outcome.text  # обе формулировки сохранены
+    # причина обращения подтверждена Quality (3.5)
+    row = agent._conversations.database.connect().execute(
+        "SELECT reason_code FROM tickets WHERE id = ?", (escalated.ticket.id,)
+    ).fetchone()
+    assert row[0] == "conflicting_regulation"
+
+
+def test_quote_rejection_gets_one_targeted_retry(tmp_path):
+    """1.2: verifier отклонил цитату -> drafter повторяет с текстом ошибки, не эскалация."""
+    stubs = _Stubs()
+    hit = _hit()
+    stubs.remember_draft(
+        DraftResult(kind=ANSWER, answer="Ответ", source_ids=("doc_dbrtst:10.1",), quotes=(QUOTE,))
+    )
+    stubs.verifier_result(VerificationResult(False, reason="цитата не найдена в исходном фрагменте"))
+    stubs.remember_draft(
+        DraftResult(kind=ANSWER, answer=QUOTE, source_ids=("doc_dbrtst:10.1",), quotes=(QUOTE,))
+    )
+    stubs.verifier_result(VerificationResult(True, QUOTE, sources=(_source_ref(hit, QUOTE),)))
+    agent = _orchestrator_with(stubs, tmp_path, hits=(hit,))
+    session = agent.create_session()
+    outcome = agent.ask(session, QUESTION)
+    assert outcome.kind == KIND_ANSWERED
+    assert len(stubs.drafter_questions) == 2
+    feedback = stubs.drafter_questions[1][1]
+    assert feedback and "дословно" in feedback
+
+
+def test_consider_more_folds_into_previous_question(tmp_path):
+    """1.5: «Учти ещё …» после ответа проверяется источником на базе исходного вопроса."""
+    stubs = _Stubs()
+    hit = _hit()
+    stubs.remember_draft(
+        DraftResult(kind=ANSWER, answer="Ответ", source_ids=("doc_dbrtst:10.1",), quotes=(QUOTE,))
+    )
+    stubs.verifier_result(VerificationResult(True, "Ответ", sources=(_source_ref(hit, QUOTE),)))
+    stubs.remember_draft(
+        DraftResult(kind=ANSWER, answer=QUOTE, source_ids=("doc_dbrtst:10.1",), quotes=(QUOTE,))
+    )
+    stubs.verifier_result(VerificationResult(True, QUOTE, sources=(_source_ref(hit, QUOTE),)))
+    agent = _orchestrator_with(stubs, tmp_path, hits=(hit,))
+    session = agent.create_session()
+    agent.ask(session, QUESTION)
+    agent.ask(session, "Учти ещё: работа по гарантийному письму")
+
+    composite = stubs.drafter_questions[1][0]
+    assert QUESTION in composite
+    assert "гарантийному письму" in composite
+    assert "(дополнительное условие:" in composite
+
+
+def test_cross_regulation_mix_is_rejected_to_quality(tmp_path):
+    """1.8/4.8: смешение двух регламентов — fail-closed, никаких ответов наружу."""
+    stubs = _Stubs()
+    hit_a = _hit(chunk_id="doc_dbrtst:8.4", section="8.4")
+    hit_b = _hit(chunk_id="doc_ib:10.1", section="10.1", text="ИБ: проект создаётся после сметы.")
+    stubs.remember_draft(
+        DraftResult(kind=ANSWER, answer="Смешанный ответ",
+                    source_ids=("doc_dbrtst:8.4", "doc_ib:10.1"), quotes=(QUOTE,))
+    )
+    stubs.verifier_result(VerificationResult(False, reason="проверяющая модель отклонила ответ"))
+    agent = _orchestrator_with(stubs, tmp_path, hits=(hit_a, hit_b))
+    session = agent.create_session()
+    outcome = agent.ask(session, "смешанный вопрос про ТД и ДБРЦТ")
+    assert outcome.kind == KIND_ESCALATED
+    assert "Смешанный" not in outcome.text

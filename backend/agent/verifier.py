@@ -75,11 +75,29 @@ class VerificationResult:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     latency_ms: int = 0
+    used_llm: bool = False
 
 
 class Verifier:
     def __init__(self, gateway: Any) -> None:
         self._gateway = gateway
+
+    def _sources_for(self, by_id, source_ids, quotes, cited) -> tuple[SourceRef, ...]:
+        return tuple(
+            SourceRef(
+                chunk_id=by_id[sid].chunk_id,
+                document_title=by_id[sid].document_title,
+                directorate=by_id[sid].directorate,
+                stage=by_id[sid].stage,
+                section=by_id[sid].section,
+                page_start=by_id[sid].page_start,
+                page_end=by_id[sid].page_end,
+                quote=quote,
+            )
+            for sid in source_ids
+            for quote in quotes
+            if _collapse(quote) in cited[sid]
+        )
 
     def verify(self, question: str, draft: DraftResult, hits: Sequence) -> VerificationResult:
         if draft.kind != ANSWER:
@@ -103,6 +121,18 @@ class Verifier:
         if _numbers(draft.answer) - evidence_numbers:
             return VerificationResult(False, reason=_NUMBER_MISMATCH)
 
+        # 1.3: LLM-verdict только при неоднозначном исходе. Если ответ целиком
+        # дословно содержится в одном из процитированных фрагментов —
+        # детерминированный accept без второго вызова модели (цель 5–10 с).
+        answer_collapsed = _collapse(draft.answer)
+        if any(answer_collapsed in collapsed for collapsed in cited.values()):
+            return VerificationResult(
+                True,
+                answer=draft.answer,
+                sources=self._sources_for(by_id, draft.source_ids, draft.quotes, cited),
+                used_llm=False,
+            )
+
         verdict, usage, latency_ms = self._verdict(question, draft, hits)
         if verdict is None:
             return VerificationResult(False, reason=_VERIFIER_FAILED)
@@ -114,22 +144,8 @@ class Verifier:
         if verdict["verdict"] != "SUPPORTED":
             return VerificationResult(False, reason=_LLM_UNSUPPORTED, **usage_kwargs)
 
-        sources = tuple(
-            SourceRef(
-                chunk_id=by_id[sid].chunk_id,
-                document_title=by_id[sid].document_title,
-                directorate=by_id[sid].directorate,
-                stage=by_id[sid].stage,
-                section=by_id[sid].section,
-                page_start=by_id[sid].page_start,
-                page_end=by_id[sid].page_end,
-                quote=quote,
-            )
-            for sid in draft.source_ids
-            for quote in draft.quotes
-            if _collapse(quote) in cited[sid]
-        )
-        return VerificationResult(True, answer=draft.answer, sources=sources, **usage_kwargs)
+        sources = self._sources_for(by_id, draft.source_ids, draft.quotes, cited)
+        return VerificationResult(True, answer=draft.answer, sources=sources, used_llm=True, **usage_kwargs)
 
     def _verdict(self, question: str, draft: DraftResult, hits=None):
         by_id = {hit.chunk_id: hit for hit in (hits or ())}
