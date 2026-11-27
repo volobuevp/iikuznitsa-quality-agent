@@ -1,0 +1,70 @@
+"""Escalation to the quality service and the simulated mailbox (etapa 3.5).
+
+No real SMTP is used: every letter is stored in ``mailbox`` with
+``delivery_status = 'simulated'`` and an explicit note in its body, so the
+demo never pretends a message was sent.
+"""
+
+from __future__ import annotations
+
+import os
+
+from backend.storage.database import RuntimeDatabase
+from backend.storage.models import MailboxMessage, Ticket
+from backend.storage.tickets import TicketStore
+
+QUALITY_EMAIL = os.getenv("QUALITY_EMAIL", "quality@softline.com")
+DEMO_CC_EMAIL = os.getenv("DEMO_CC_EMAIL", "user@demo.local")
+DEMO_FROM_EMAIL = os.getenv("DEMO_FROM_EMAIL", "navigator@demo.local")
+
+SIMULATION_NOTE = "Тестовый режим демо: письмо не отправлено, сохранено в журнале переписки."
+
+
+class EscalationService:
+    def __init__(self, database: RuntimeDatabase) -> None:
+        self.database = database
+        self.tickets = TicketStore(database)
+
+    def escalate(self, conversation_id: str, question: str, reason: str) -> tuple[Ticket, MailboxMessage]:
+        with self.database.transaction() as connection:
+            ticket = self.tickets.open(conversation_id, question, reason, connection=connection)
+            letter = self.tickets.add_message(
+                ticket_id=ticket.id,
+                direction="out",
+                from_addr=DEMO_FROM_EMAIL,
+                to_addr=QUALITY_EMAIL,
+                cc_addr=DEMO_CC_EMAIL,
+                subject=f"[{ticket.number}] Вопрос вне регламентов",
+                body=self._outgoing_body(ticket),
+                delivery_status="simulated",
+                connection=connection,
+            )
+        return ticket, letter
+
+    def record_expert_answer(self, ticket_id: str, answer: str) -> MailboxMessage:
+        with self.database.transaction() as connection:
+            self.tickets.mark_answered(ticket_id, connection=connection)
+            ticket = self.tickets.get(ticket_id)
+            number = ticket.number if ticket else "Q-????"
+            letter = self.tickets.add_message(
+                ticket_id=ticket_id,
+                direction="in",
+                from_addr=QUALITY_EMAIL,
+                to_addr=DEMO_FROM_EMAIL,
+                cc_addr=DEMO_CC_EMAIL,
+                subject=f"Re: [{number}] Вопрос вне регламентов",
+                body=answer.strip() + "\n\n" + SIMULATION_NOTE,
+                delivery_status="simulated",
+                connection=connection,
+            )
+        return letter
+
+    @staticmethod
+    def _outgoing_body(ticket: Ticket) -> str:
+        return (
+            f"Тикет: {ticket.number}\n"
+            f"Вопрос: {ticket.question}\n\n"
+            f"Причина эскалации: {ticket.reason}\n\n"
+            "Просим дать ответ со ссылкой на пункт действующего регламента.\n\n"
+            f"{SIMULATION_NOTE}"
+        )

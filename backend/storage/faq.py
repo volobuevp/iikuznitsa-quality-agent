@@ -1,0 +1,132 @@
+"""FAQ confirmed by quality experts: save, exact lookup, FTS search."""
+
+from __future__ import annotations
+
+import uuid
+
+from backend.retrieval.text_normalization import build_match_query, normalize_text, tokenize
+from backend.storage.conversations import utcnow
+from backend.storage.database import RuntimeDatabase
+from backend.storage.models import FaqEntry
+
+
+class FaqStore:
+    def __init__(self, database: RuntimeDatabase) -> None:
+        self.database = database
+
+    def save(
+        self,
+        question: str,
+        answer: str,
+        *,
+        document_id: str = "",
+        section: str = "",
+        page: int | None = None,
+        ticket_id: str | None = None,
+        source: str = "expert",
+        connection=None,
+    ) -> FaqEntry:
+        entry = FaqEntry(
+            id=uuid.uuid4().hex,
+            question=question,
+            question_norm=normalize_text(question),
+            answer=answer,
+            document_id=document_id,
+            section=section,
+            page=page,
+            source=source,
+            ticket_id=ticket_id,
+            usage_count=0,
+            created_at=utcnow(),
+            last_used_at=None,
+        )
+
+        def insert(conn) -> FaqEntry:
+            conn.execute(
+                "INSERT INTO faq (id, question, question_norm, answer, document_id, section,"
+                " page, source, ticket_id, usage_count, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+                (
+                    entry.id,
+                    entry.question,
+                    entry.question_norm,
+                    entry.answer,
+                    entry.document_id,
+                    entry.section,
+                    entry.page,
+                    entry.source,
+                    entry.ticket_id,
+                    entry.created_at,
+                ),
+            )
+            return entry
+
+        if connection is not None:
+            return insert(connection)
+        with self.database.transaction() as conn:
+            return insert(conn)
+
+    def find_exact(self, question: str) -> FaqEntry | None:
+        connection = self.database.connect()
+        try:
+            row = connection.execute(
+                "SELECT * FROM faq WHERE question_norm = ?", (normalize_text(question),)
+            ).fetchone()
+        finally:
+            connection.close()
+        return _faq(row) if row else None
+
+    def search(self, question: str, limit: int = 3) -> tuple[FaqEntry, ...]:
+        match = build_match_query(tokenize(question), operator="AND")
+        if not match:
+            return ()
+        connection = self.database.connect()
+        try:
+            rows = connection.execute(
+                "SELECT f.* FROM faq_fts JOIN faq f ON f.rowid = faq_fts.rowid"
+                " WHERE faq_fts MATCH ? ORDER BY bm25(faq_fts) ASC LIMIT ?",
+                (match, limit),
+            ).fetchall()
+        finally:
+            connection.close()
+        return tuple(_faq(row) for row in rows)
+
+    def bump_usage(self, faq_id: str, *, connection=None) -> None:
+        def update(conn) -> None:
+            conn.execute(
+                "UPDATE faq SET usage_count = usage_count + 1, last_used_at = ? WHERE id = ?",
+                (utcnow(), faq_id),
+            )
+
+        if connection is not None:
+            update(connection)
+            return
+        with self.database.transaction() as conn:
+            update(conn)
+
+    def list(self, limit: int = 50) -> tuple[FaqEntry, ...]:
+        connection = self.database.connect()
+        try:
+            rows = connection.execute(
+                "SELECT * FROM faq ORDER BY created_at DESC, rowid DESC LIMIT ?", (limit,)
+            ).fetchall()
+        finally:
+            connection.close()
+        return tuple(_faq(row) for row in rows)
+
+
+def _faq(row) -> FaqEntry:
+    return FaqEntry(
+        row["id"],
+        row["question"],
+        row["question_norm"],
+        row["answer"],
+        row["document_id"],
+        row["section"],
+        row["page"],
+        row["source"],
+        row["ticket_id"],
+        row["usage_count"],
+        row["created_at"],
+        row["last_used_at"],
+    )
