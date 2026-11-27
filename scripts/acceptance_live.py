@@ -196,6 +196,20 @@ def c910(agent: Orchestrator) -> tuple[AnswerOutcome, AnswerOutcome, AnswerOutco
     return escalated, learned, repeat
 
 
+def c911(agent: Orchestrator) -> tuple[AnswerOutcome, list[str]]:
+    session = agent.create_session()
+    outcome = agent.ask(
+        session,
+        "Какие процедуры нужно выполнить при закрытии проекта: акт, УПД, анкетирование, ретроспектива?",
+    )
+    if outcome.kind == "CLARIFY":  # модель вправе уточнить управление
+        outcome = agent.ask(session, "ДБРЦТ, перечисли по пунктам")
+    problems = _expect(outcome, "ANSWERED", "УПД")
+    if outcome.kind == "ANSWERED" and len({src.chunk_id for src in outcome.sources}) < 2:
+        problems.append("процедуры закрытия смешались в одном источнике")
+    return outcome, problems or []
+
+
 CASES = [
     Case("9.1", "ДБРЦТ сроки 5/3 рабочих дней", c91, lambda steps: steps[0][1]),
     Case("9.1b", "Бюджетная оценка не для конкурса, кроме RFI", c91b, lambda s: s[0][1]),
@@ -206,6 +220,7 @@ CASES = [
     Case("9.6", "«Сколько готовится расчёт» -> уточнения управления", c96, lambda s: s[0][1]),
     Case("9.8", "Премия -> честный отказ + тикет", c98, lambda s: s[0][1]),
     Case("9.9", "Противоречия ДБРЦТ -> обе нормы + эскалация", c99, lambda s: s[0][1]),
+    Case("9.11", "Закрытие проектов: процедуры не смешиваются", c911, lambda s: s[0][1]),
 ]
 
 
