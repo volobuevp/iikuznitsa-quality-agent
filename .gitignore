@@ -1,0 +1,28 @@
+# Secrets
+.env
+*.secret
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+
+# Runtime and private corpus derivatives
+.runtime/
+data/private/
+data/index/
+data/*.db
+data/*.db-*
+*.sqlite
+*.sqlite3
+logs/
+*.log
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
