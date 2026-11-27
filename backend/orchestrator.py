@@ -1,0 +1,242 @@
+"""Single orchestrator: the only decision layer over retrieval/LLM/storage.
+
+Order of states: RECEIVED -> RETRIEVED -> CLARIFYING (max 2) -> DRAFTED ->
+VERIFIED -> ANSWERED / ESCALATED / CHOICES / FAILED. FAQ hits (3.7) answer
+instantly with zero LLM tokens. Known ДБРЦТ conflicts (3.3) never resolve
+automatically: both norms stay in the answer and a quality ticket opens.
+Free-form agents are forbidden by design — this file is the only state
+machine.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import Sequence
+
+from backend.agent.drafter import (
+    AMBIGUOUS,
+    ANSWER,
+    INSUFFICIENT,
+    Drafter,
+    DraftUnavailable,
+)
+from backend.agent.verifier import SourceRef, Verifier
+from backend.document.annotations import CONFLICT_GROUPS
+from backend.retrieval.service import RetrievalService, SearchHit
+from backend.storage.conversations import ConversationStore
+from backend.storage.database import RuntimeDatabase
+from backend.storage.faq import FaqStore
+from backend.storage.mail import EscalationService
+from backend.storage.models import FaqEntry, Ticket
+
+MAX_CLARIFICATIONS = 2
+CHOICES_LIMIT = 3
+
+KIND_FAQ = "FAQ_HIT"
+KIND_ANSWERED = "ANSWERED"
+KIND_CLARIFY = "CLARIFY"
+KIND_CHOICES = "CHOICES"
+KIND_ESCALATED = "ESCALATED"
+KIND_FAILED = "FAILED"
+
+_REJECTION_TEXT = (
+    "В регламентах ответа нет — недостоверную информацию давать не буду. "
+    "Вопрос направлен в службу качества; ответ добавим в базу знаний."
+)
+
+
+@dataclass(frozen=True)
+class AnswerOutcome:
+    kind: str
+    text: str = ""
+    sources: tuple[SourceRef, ...] = field(default_factory=tuple)
+    conflict_groups: tuple[str, ...] = field(default_factory=tuple)
+    clarifications_left: int = 0
+    ticket: Ticket | None = None
+    faq_hit: FaqEntry | None = None
+    choice_texts: tuple[str, ...] = field(default_factory=tuple)
+
+
+class Orchestrator:
+    def __init__(
+        self,
+        database: RuntimeDatabase,
+        retrieval: RetrievalService,
+        drafter: Drafter,
+        verifier: Verifier,
+    ) -> None:
+        self._conversations = ConversationStore(database)
+        self._faq = FaqStore(database)
+        self._escalation = EscalationService(database)
+        self._retrieval = retrieval
+        self._drafter = drafter
+        self._verifier = verifier
+
+    # ------------------------------------------------------------------- API
+    def create_session(self, user_label: str = "demo") -> str:
+        return self._conversations.create(user_label).id
+
+    def ask(self, conversation_id: str, question: str) -> AnswerOutcome:
+        faq = self._faq.find_exact(question)
+        if faq is not None and faq.source == "expert":
+            self._faq.bump_usage(faq.id)
+            outcome = AnswerOutcome(
+                kind=KIND_FAQ,
+                text=faq.answer,
+                conflict_groups=(),
+                faq_hit=faq,
+            )
+            outcome_text = f"[Подтверждено экспертом] {faq.answer}"
+            self._remember(conversation_id, question, outcome, outcome_text)
+            return outcome
+
+        hits = self._retrieve(question)  # 3.2: контекстные фильтры уточнений добавятся в CLI/API
+        return self._route(conversation_id, question, hits)
+
+    def process_expert_answer(
+        self,
+        ticket_id: str,
+        expert_answer: str,
+        *,
+        document_id: str = "",
+        section: str = "",
+        page: int | None = None,
+    ) -> AnswerOutcome:
+        """3.6: expert reply -> letter + answered ticket (store tx) -> FAQ (second tx).
+        Two transactions: the escalation letter+ticket close atomically, then the
+        FAQ row; a crash between them loses only the FAQ re-answer, not the ticket."""
+        ticket = self._escalation.tickets.get(ticket_id)
+        if ticket is None:
+            raise ValueError(f"Тикет не найден: {ticket_id}")
+        self._escalation.record_expert_answer(ticket_id, expert_answer)
+        entry = self._faq.save(
+            question=ticket.question,
+            answer=expert_answer,
+            document_id=document_id,
+            section=section,
+            page=page,
+            ticket_id=ticket_id,
+            source="expert",
+        )
+        return AnswerOutcome(kind="LEARNED", text=entry.answer, ticket=ticket, faq_hit=entry)
+
+    # ------------------------------------------------------------- internals
+    def _retrieve(self, question: str) -> tuple[SearchHit, ...]:
+        hits = self._retrieval.search(question)
+        if hits:
+            return hits
+        from backend.agent.glossary import augment_query
+
+        augmented = augment_query(question)
+        if augmented and augmented != question:
+            hits = self._retrieval.search(augmented)
+        return hits
+
+    def _route(
+        self, conversation_id: str, question: str, hits: Sequence[SearchHit]
+    ) -> AnswerOutcome:
+        try:
+            draft = self._drafter.draft(question, hits)
+        except DraftUnavailable:
+            return self._escalate(conversation_id, question, reason="llm_unavailable")
+
+        if draft.kind == INSUFFICIENT:
+            return self._escalate(conversation_id, question, reason="no_regulation_match")
+        if draft.kind == AMBIGUOUS:
+            used = self._clarifications_used(conversation_id)
+            if used >= MAX_CLARIFICATIONS:
+                return self._choices(conversation_id, question, hits)
+            outcome = AnswerOutcome(
+                kind=KIND_CLARIFY,
+                text=draft.clarify_question,
+                clarifications_left=MAX_CLARIFICATIONS - used - 1,
+            )
+            self._remember(conversation_id, question, outcome, outcome.text)
+            return outcome
+
+        verified = self._verifier.verify(question, draft, hits)
+        if not verified.accepted:
+            return self._escalate(conversation_id, question, reason=verified.reason or "verification_failed")
+
+        groups = self._conflict_groups(verified.sources)
+        text = verified.answer
+        if groups:
+            text = f"{text}\n\n{_conflict_notice(groups)}"
+            ticket = self._escalation.escalate(
+                conversation_id, question, reason="conflict:" + ";".join(groups)
+            )[0]
+            outcome = AnswerOutcome(
+                kind=KIND_ANSWERED,
+                text=text,
+                sources=verified.sources,
+                conflict_groups=groups,
+                ticket=ticket,
+            )
+            self._remember(conversation_id, question, outcome, text)
+            return outcome
+
+        outcome = AnswerOutcome(
+            kind=KIND_ANSWERED, text=text, sources=verified.sources, conflict_groups=()
+        )
+        self._remember(conversation_id, question, outcome, text)
+        return outcome
+
+    def _choices(
+        self, conversation_id: str, question: str, hits: Sequence[SearchHit]
+    ) -> AnswerOutcome:
+        """Two clarifications exhausted: sourced variants, no averaging, no invention."""
+        chosen = tuple(hits)[:CHOICES_LIMIT]
+        variants = [
+            (f"{hit.document_title} [{hit.directorate}/{hit.stage}] "
+             f"§{hit.section}, стр. {hit.page_start}-{hit.page_end}: {hit.text}")
+            for hit in chosen
+        ]
+        text = "Однозначно ответить не смог. Варианты по регламентам — уточните применимый:"
+        outcome = AnswerOutcome(
+            kind=KIND_CHOICES, text=text, choice_texts=tuple(variants)
+        )
+        self._remember(conversation_id, question, outcome, text)
+        return outcome
+
+    def _escalate(self, conversation_id: str, question: str, reason: str) -> AnswerOutcome:
+        ticket, letter = self._escalation.escalate(conversation_id, question, reason=reason)
+        outcome = AnswerOutcome(kind=KIND_ESCALATED, text=_REJECTION_TEXT, ticket=ticket)
+        self._remember(conversation_id, question, outcome, _REJECTION_TEXT)
+        return outcome
+
+    def _remember(
+        self, conversation_id: str, question: str, outcome: AnswerOutcome, text: str
+    ) -> None:
+        self._conversations.add_message(conversation_id, "user", question)
+        meta = {
+            "kind": outcome.kind,
+            "conflict_groups": list(outcome.conflict_groups),
+            "faq_id": outcome.faq_hit.id if outcome.faq_hit else None,
+            "ticket_number": outcome.ticket.number if outcome.ticket else None,
+        }
+        self._conversations.add_message(conversation_id, "assistant", text, meta_json=json.dumps(meta))
+
+    def _clarifications_used(self, conversation_id: str) -> int:
+        return sum(
+            1
+            for message in self._conversations.messages(conversation_id)
+            if message.role == "assistant"
+        )
+
+    def _conflict_groups(self, sources: Sequence[SourceRef]) -> tuple[str, ...]:
+        groups: set[str] = set()
+        for ref in sources:
+            for group in CONFLICT_GROUPS:
+                if group.directorate == ref.directorate and ref.section in group.sections:
+                    groups.add(group.group_id)
+        return tuple(sorted(groups))
+
+
+def _conflict_notice(groups: tuple[str, ...]) -> str:
+    notes = [group.topic for group in CONFLICT_GROUPS if group.group_id in groups]
+    joined = "; ".join(notes) if notes else ", ".join(groups)
+    return (
+        "Внимание: разделы в противоречии друг с другом "
+        f"({joined}). Автоматический выбор не сделан — вопрос передан в службу качества."
+    )

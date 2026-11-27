@@ -96,3 +96,30 @@ def test_year_like_paragraph_is_not_a_section(tmp_path: Path) -> None:
     # "2026 год" must stay inside section 1 instead of becoming section "2026".
     assert [s.number for s in sections] == ["1", "1.1"]
     assert "2026 год" in sections[0].text
+
+
+def test_leading_page_break_moves_paragraph_to_next_page(tmp_path: Path) -> None:
+    body = (
+        f.p("1. Первая страница")
+        + f.p_leading_break("1.1. Весь абзац уже на второй")
+        + f.p("1.2. Здесь тоже вторая")
+    )
+    path = f.make_docx(tmp_path, "leading.docx", body)
+    by_section = {s.number: s for s in iter_sections(read_document(path))}
+
+    assert (by_section["1"].page_start, by_section["1"].page_end) == (1, 1)
+    assert (by_section["1.1"].page_start, by_section["1.1"].page_end) == (2, 2)
+    assert (by_section["1.2"].page_start, by_section["1.2"].page_end) == (2, 2)
+
+
+def test_trailing_break_does_not_extend_paragraph(tmp_path: Path) -> None:
+    body = (
+        f.p("1. Глава")
+        + f.p_trailing_break("1.1. Текст заканчивается разрывом")
+        + f.p("1.2. Следующая страница")
+    )
+    path = f.make_docx(tmp_path, "trailing.docx", body)
+    by_section = {s.number: s for s in iter_sections(read_document(path))}
+
+    assert (by_section["1.1"].page_start, by_section["1.1"].page_end) == (1, 1)
+    assert (by_section["1.2"].page_start, by_section["1.2"].page_end) == (2, 2)

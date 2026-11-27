@@ -1,0 +1,142 @@
+"""Etapa 2.6 (GLM): fail-closed verification before any text reaches the user.
+
+Deterministic gate first (sources are among the fragments the drafter saw,
+quotes are exact substrings, all numbers in the answer occur in the cited
+fragments), then an independent LLM verdict ``SUPPORTED/UNSUPPORTED``. Any
+failure, including a failed verdict call, rejects the answer: unverified text
+is never shown (etapa 2.8). Sections and pages are attached server-side from
+the indexed chunks, never taken from the model's answer.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Sequence
+
+
+from backend.agent.drafter import ANSWER, DraftResult
+from backend.llm.gateway import LLMError
+
+VERDICT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["verdict", "reason"],
+    "properties": {
+        "verdict": {"type": "string", "enum": ["SUPPORTED", "UNSUPPORTED"]},
+        "reason": {"type": "string"},
+    },
+}
+
+_VERDICT_INSTRUCTION = (
+    "Проверь, подтверждается ли ответ дословными цитатами из регламентов. "
+    "UNSUPPORTED, если ответ добавляет факты, сроки или правила, которых нет в цитатах, "
+    "либо противоречит им. Объясни кратко в reason."
+)
+
+_NO_EVIDENCE = "ответ без цитат или с несуществующими источниками"
+_QUOTE_NOT_EXACT = "цитата не найдена в исходном фрагменте"
+_NUMBER_MISMATCH = "в ответе число, отсутствующее в цитируемых фрагментах"
+_LLM_UNSUPPORTED = "проверяющая модель отклонила ответ"
+_VERIFIER_FAILED = "проверка не могла быть выполнена"
+
+_NUMBER = re.compile(r"\d+(?:[.,]\d+)?")
+_WS = re.compile(r"\s+")
+
+
+def _collapse(text: str) -> str:
+    return _WS.sub(" ", text).strip()
+
+
+def _numbers(text: str) -> set[str]:
+    return {match.group(0).replace(",", ".") for match in _NUMBER.finditer(text)}
+
+
+@dataclass(frozen=True)
+class SourceRef:
+    chunk_id: str
+    document_title: str
+    directorate: str
+    stage: str
+    section: str
+    page_start: int
+    page_end: int
+    quote: str
+
+
+@dataclass(frozen=True)
+class VerificationResult:
+    accepted: bool
+    answer: str = ""
+    sources: tuple[SourceRef, ...] = field(default_factory=tuple)
+    reason: str | None = None
+
+
+class Verifier:
+    def __init__(self, gateway: Any) -> None:
+        self._gateway = gateway
+
+    def verify(self, question: str, draft: DraftResult, hits: Sequence) -> VerificationResult:
+        if draft.kind != ANSWER:
+            return VerificationResult(False, reason="черновик не содержит ответа")
+        if not draft.source_ids or not draft.quotes:
+            return VerificationResult(False, reason=_NO_EVIDENCE)
+
+        by_id = {hit.chunk_id: hit for hit in hits}
+        unknown = [sid for sid in draft.source_ids if sid not in by_id]
+        if unknown:
+            return VerificationResult(False, reason=_NO_EVIDENCE)
+
+        cited = {sid: _collapse(by_id[sid].text) for sid in draft.source_ids}
+        for quote in draft.quotes:
+            if not any(_collapse(quote) in collapsed for collapsed in cited.values()):
+                return VerificationResult(False, reason=_QUOTE_NOT_EXACT)
+
+        evidence_numbers: set[str] = set()
+        for collapsed in cited.values():
+            evidence_numbers |= _numbers(collapsed)
+        if _numbers(draft.answer) - evidence_numbers:
+            return VerificationResult(False, reason=_NUMBER_MISMATCH)
+
+        verdict = self._verdict(question, draft)
+        if verdict is None:
+            return VerificationResult(False, reason=_VERIFIER_FAILED)
+        if verdict["verdict"] != "SUPPORTED":
+            return VerificationResult(False, reason=_LLM_UNSUPPORTED)
+
+        sources = tuple(
+            SourceRef(
+                chunk_id=by_id[sid].chunk_id,
+                document_title=by_id[sid].document_title,
+                directorate=by_id[sid].directorate,
+                stage=by_id[sid].stage,
+                section=by_id[sid].section,
+                page_start=by_id[sid].page_start,
+                page_end=by_id[sid].page_end,
+                quote=quote,
+            )
+            for sid in draft.source_ids
+            for quote in draft.quotes
+            if _collapse(quote) in cited[sid]
+        )
+        return VerificationResult(True, answer=draft.answer, sources=sources)
+
+    def _verdict(self, question: str, draft: DraftResult) -> dict[str, Any] | None:
+        prompt = "\n\n".join(
+            (
+                f"Вопрос: {question}",
+                f"Ответ: {draft.answer}",
+                "Цитаты из регламентов:",
+                *(f"- {quote}" for quote in draft.quotes),
+                'Верни JSON: {"verdict": "SUPPORTED" или "UNSUPPORTED", "reason": "..."}',
+            )
+        )
+        for _ in range(2):  # initial attempt + exactly one retry (etapa 2.8)
+            try:
+                result = self._gateway.generate_json(
+                    prompt, VERDICT_SCHEMA, system=_VERDICT_INSTRUCTION, temperature=0.0
+                )
+            except LLMError:
+                continue
+            if result.data and result.data.get("verdict") in ("SUPPORTED", "UNSUPPORTED"):
+                return result.data
+        return None

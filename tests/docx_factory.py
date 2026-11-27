@@ -56,3 +56,19 @@ def table(rows: list[list[str]]) -> str:
         )
         cells.append(f"<w:tr>{tcs}</w:tr>")
     return "<w:tbl>" + "".join(cells) + "</w:tbl>"
+
+
+def p_leading_break(text: str) -> str:
+    """Paragraph whose first element is a rendered page break (Word style)."""
+    return (
+        "<w:p><w:r><w:lastRenderedPageBreak/>"
+        '<w:t xml:space="preserve">' + escape(text) + "</w:t></w:r></w:p>"
+    )
+
+
+def p_trailing_break(text: str) -> str:
+    """Paragraph whose text ends with a rendered page break."""
+    return (
+        '<w:p><w:r><w:t xml:space="preserve">' + escape(text) + "</w:t>"
+        "<w:lastRenderedPageBreak/></w:r></w:p>"
+    )

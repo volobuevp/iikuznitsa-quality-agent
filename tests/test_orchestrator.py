@@ -1,0 +1,215 @@
+"""Etapa 3.1–3.3, 3.6–3.7 tests: state flow, clarifications, conflicts, FAQ repeat."""
+
+from __future__ import annotations
+
+from backend.agent.drafter import ANSWER, AMBIGUOUS, INSUFFICIENT, DraftResult
+from backend.agent.verifier import SourceRef, VerificationResult
+from backend.orchestrator import (
+    KIND_ANSWERED,
+    KIND_CHOICES,
+    KIND_CLARIFY,
+    KIND_ESCALATED,
+    KIND_FAQ,
+    Orchestrator,
+)
+from backend.retrieval.service import SearchHit
+from backend.storage.database import RuntimeDatabase
+
+QUESTION = "За сколько дней готовится расчёт?"
+TEXT = "Расчёт готовится 5 рабочих дней после получения ТКП."
+QUOTE = "Расчёт готовится 5 рабочих дней"
+
+
+def _hit(
+    chunk_id: str = "doc_dbrtst:10.1",
+    directorate: str = "DBRCT",
+    stage: str = "project",
+    section: str = "10.1",
+    text: str = TEXT,
+    conflict: str | None = None,
+) -> SearchHit:
+    return SearchHit(
+        chunk_id=chunk_id,
+        document_id=chunk_id.split(":")[0],
+        document_title="ДБРЦТ",
+        directorate=directorate,
+        stage=stage,
+        section=section,
+        section_title="Сроки",
+        text=text,
+        page_start=5,
+        page_end=5,
+        conflict_group=conflict,
+        rank=-1.0,
+        score=1.0,
+        match_mode="and",
+    )
+
+
+def _source_ref(hit: SearchHit, quote: str) -> SourceRef:
+    return SourceRef(
+        chunk_id=hit.chunk_id,
+        document_title=hit.document_title,
+        directorate=hit.directorate,
+        stage=hit.stage,
+        section=hit.section,
+        page_start=hit.page_start,
+        page_end=hit.page_end,
+        quote=quote,
+    )
+
+
+class _FixedService:
+    def __init__(self, hits) -> None:
+        self.hits = tuple(hits)
+
+    def search(self, question, **kwargs):
+        return self.hits
+
+
+class _Stubs:
+    def __init__(self):
+        self.drafter_questions = []
+        self.drafts: list[DraftResult] = []
+        self.verifications: list[VerificationResult] = []
+        self.drafter_stub = None
+        self.verifier_stub = None
+
+    def remember_draft(self, draft: DraftResult) -> None:
+        self.drafts.append(draft)
+
+    def verifier_result(self, result):
+        self.verifications.append(result)
+
+
+def _orchestrator_with(stubs: _Stubs, tmp_path, hits=()):
+    class _Drafter:
+        def draft(self, question, given):
+            stubs.drafter_questions.append(question)
+            return stubs.drafts.pop(0)
+
+    class _Verifier:
+        def verify(self, question, draft, given):
+            return stubs.verifications.pop(0)
+
+    class _Agent(Orchestrator):
+        pass
+
+    stubs.drafter_stub = _Drafter()
+    stubs.verifier_stub = _Verifier()
+    database = RuntimeDatabase(tmp_path / "runtime.db")
+    database.ensure_schema()  # как и у DeepSeek в test_runtime_store: идемпотентно
+    agent = _Agent(database, _FixedService(hits), stubs.drafter_stub, stubs.verifier_stub)
+    return agent
+
+
+def session_messages(agent: Orchestrator, session):
+    return agent._conversations.messages(session)
+
+
+def test_direct_answer(tmp_path):
+    stubs = _Stubs()
+    hit = _hit(section="10.1")
+    stubs.remember_draft(
+        DraftResult(kind=ANSWER, answer="Расчёт готовится 5 рабочих дней.",
+                    source_ids=("doc_dbrtst:10.1",), quotes=(QUOTE,))
+    )
+    stubs.verifier_result(
+        VerificationResult(True, "Расчёт готовится 5 рабочих дней.",
+                           sources=(_source_ref(hit, QUOTE),))
+    )
+    agent = _orchestrator_with(stubs, tmp_path, hits=(hit,))
+    session = agent.create_session()
+    outcome = agent.ask(session, QUESTION)
+    assert outcome.kind == KIND_ANSWERED
+    assert "5 рабочих дней" in outcome.text
+    assert outcome.sources[0].section == "10.1"
+    messages = session_messages(agent, session)
+    assert messages[-1].role == "assistant"
+    assert messages[0].content == QUESTION
+
+
+def test_two_clarifications_then_choices(tmp_path):
+    stubs = _Stubs()
+    hit = _hit()
+    stubs.remember_draft(DraftResult(kind=AMBIGUOUS, clarify_question="Для какого управления: ТД или ИБ?"))
+    stubs.remember_draft(DraftResult(kind=AMBIGUOUS, clarify_question="Какой тип оценки: бюджетная?"))
+    stubs.remember_draft(DraftResult(kind=AMBIGUOUS, clarify_question="Ещё вопрос?"))
+    agent = _orchestrator_with(stubs, tmp_path, hits=(hit,))
+    session = agent.create_session()
+
+    first = agent.ask(session, QUESTION)
+    assert first.kind == KIND_CLARIFY
+    assert first.clarifications_left == 1  # two clarifications allowed (3.2)
+
+    second = agent.ask(session, "не знаю")
+    assert second.kind == KIND_CLARIFY
+    assert second.clarifications_left == 0
+
+    third = agent.ask(session, "не знаю")
+    assert third.kind == KIND_CHOICES
+    assert third.choice_texts
+    assert session_messages(agent, session)[0].content == QUESTION
+
+
+def test_insufficient_escalates_ticket_and_letter(tmp_path):
+    stubs = _Stubs()
+    stubs.remember_draft(DraftResult(kind=INSUFFICIENT))
+    agent = _orchestrator_with(stubs, tmp_path, hits=())
+    session = agent.create_session()
+    outcome = agent.ask(session, "когда премия?")
+    assert outcome.kind == KIND_ESCALATED
+    assert outcome.ticket.number.startswith("Q-")
+    mailbox = agent._escalation.tickets.mailbox()
+    assert mailbox[0].delivery_status == "simulated"
+
+
+def test_conflict_marks_answer_and_escalates(tmp_path):
+    stubs = _Stubs()
+    hit = _hit(section="10.1", conflict="DBRCT:project-creation-10.1-vs-10.2.1")
+    other = _hit(chunk_id="doc_dbrtst:10.2.1", section="10.2.1",
+                 text="Проект создаётся после согласования сметы.",
+                 conflict="DBRCT:project-creation-10.1-vs-10.2.1")
+    answer_text = "Проект создаётся в течение 1 рабочего дня; по 10.2.1 — после согласования сметы."
+    stubs.remember_draft(
+        DraftResult(kind=ANSWER, answer=answer_text,
+                    source_ids=("doc_dbrtst:10.1", "doc_dbrtst:10.2.1"), quotes=(QUOTE,))
+    )
+    stubs.verifier_result(VerificationResult(True, answer_text, sources=(
+        _source_ref(hit, QUOTE),
+        _source_ref(other, QUOTE),
+    )))
+    agent = _orchestrator_with(stubs, tmp_path, hits=(hit, other))
+    session = agent.create_session()
+    outcome = agent.ask(session, "Когда создаётся проект?")
+
+    assert outcome.kind == KIND_ANSWERED
+    assert outcome.conflict_groups == ("DBRCT:project-creation-10.1-vs-10.2.1",)
+    assert "Автоматический выбор не сделан" in outcome.text
+    assert outcome.ticket is not None
+    assert outcome.ticket.reason.startswith("conflict:")
+
+
+def test_expert_answer_fills_faq_and_repeat_is_instant(tmp_path):
+    stubs = _Stubs()
+    stubs.remember_draft(DraftResult(kind=INSUFFICIENT))
+    agent = _orchestrator_with(stubs, tmp_path, hits=())
+    session = agent.create_session()
+    escalated = agent.ask(session, "Можно ли начать работы без договора?")
+    assert escalated.kind == KIND_ESCALATED
+
+    learned = agent.process_expert_answer(
+        escalated.ticket.id,
+        "Можно при гарантийном письме и согласовании Директора направления.",
+        document_id="doc_dbrtst",
+        section="8.4",
+        page=5,
+    )
+    assert learned.kind == "LEARNED"
+
+    new_session = agent.create_session()
+    repeat = agent.ask(new_session, "Можно ли начать работы без договора?")
+    assert repeat.kind == KIND_FAQ
+    assert repeat.faq_hit.source == "expert"
+    # Zero LLM on the repeat: the only draft call was the very first escalation.
+    assert stubs.drafter_questions == ["Можно ли начать работы без договора?"]

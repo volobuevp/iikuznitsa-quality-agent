@@ -50,6 +50,7 @@ class RawDocument:
     path: Path
     sha256: str
     blocks: tuple[RawBlock, ...]
+    pages: int = 1
 
 
 @dataclass(frozen=True)
@@ -76,17 +77,21 @@ def read_document(path: str | Path) -> RawDocument:
     page = 1
     for element in _iter_body_elements(body):
         if element.tag == W + "p":
-            text, breaks = _paragraph(element)
+            text, breaks, lead, tail = _paragraph(element)
             list_level = _list_level(element)
             if text.strip():
-                blocks.append(RawBlock("paragraph", text, page, page + breaks, list_level))
+                # Перерыв перед первым словом означает: весь абзац — уже
+                # на следующей странице (Word ставит LBP первым в абзаце).
+                start = page + lead
+                end = max(start, page + tail)
+                blocks.append(RawBlock("paragraph", text, start, end, list_level))
             page += breaks
         elif element.tag == W + "tbl":
             text, breaks = _table(element)
             if text.strip():
                 blocks.append(RawBlock("table", text, page, page + breaks))
             page += breaks
-    return RawDocument(path=path, sha256=digest, blocks=tuple(blocks))
+    return RawDocument(path=path, sha256=digest, blocks=tuple(blocks), pages=page)
 
 
 def iter_sections(raw: RawDocument) -> tuple[Section, ...]:
@@ -212,10 +217,20 @@ def _iter_body_elements(parent):
             yield from _iter_body_elements(element)
 
 
-def _paragraph(paragraph) -> tuple[str, int]:
-    """Returns (text, number of page breaks inside the paragraph)."""
+def _paragraph(paragraph) -> tuple[str, int, int, int]:
+    """Returns (text, all breaks, breaks before first text, break index of last text)."""
     breaks = 0
     parts: list[str] = []
+    first_break: int | None = None
+    last_break = 0
+
+    def push(piece: str) -> None:
+        nonlocal first_break, last_break
+        if piece.strip():
+            if first_break is None:
+                first_break = breaks
+            last_break = breaks
+        parts.append(piece)
 
     def runs(element) -> None:
         nonlocal breaks
@@ -228,20 +243,20 @@ def _paragraph(paragraph) -> tuple[str, int]:
                     if piece.tag == W + "lastRenderedPageBreak":
                         breaks += 1
                     elif piece.tag == W + "t":
-                        parts.append(piece.text or "")
+                        push(piece.text or "")
                     elif piece.tag == W + "tab":
-                        parts.append("\t")
+                        push("\t")
                     elif piece.tag == W + "br":
                         if piece.get(W + "type") == "page":
                             breaks += 1
-                        parts.append("\n")
+                        push("\n")
                     elif piece.tag == W + "noBreakHyphen":
-                        parts.append("-")
+                        push("-")
             elif tag in _WRAPPERS or tag in (W + "hyperlink", W + "smartTag", W + "fldSimple"):
                 runs(child)
 
     runs(paragraph)
-    return "".join(parts), breaks
+    return "".join(parts), breaks, (first_break or 0), last_break
 
 
 def _table(table) -> tuple[str, int]:
@@ -284,7 +299,7 @@ def _cell_text(cell) -> str:
     paragraphs: list[str] = []
     for element in cell:
         if element.tag == W + "p":
-            text, _ = _paragraph(element)
+            text = _paragraph(element)[0]
             if text.strip():
                 paragraphs.append(text.strip())
         elif element.tag == W + "tbl":
