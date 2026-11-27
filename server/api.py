@@ -21,7 +21,7 @@ from collections import defaultdict, deque
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -41,6 +41,11 @@ app.include_router(quality_router)
 _UI_DIR = Path(__file__).resolve().parent.parent / "frontend"
 if _UI_DIR.is_dir():
     app.mount("/ui", StaticFiles(directory=_UI_DIR, html=True), name="ui")
+
+
+@app.get("/", include_in_schema=False)
+def root() -> RedirectResponse:
+    return RedirectResponse("/ui/")
 
 # 4.6: демо-ограничения. Без сбора реальных email и без жёсткой защиты —
 # стенд должен пережить волну посетителей демонстрации.
