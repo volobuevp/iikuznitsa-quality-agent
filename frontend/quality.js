@@ -185,9 +185,13 @@ async function loadPulse() {
 
 expertForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  expertStatus.textContent = "сохраняю…";
   const form = new FormData(expertForm);
   const page = form.get("page");
+  if (form.get("relation") === "conflict" && (!form.get("document_id") || !form.get("section"))) {
+    expertStatus.textContent = "Для противоречия укажите документ и пункт — иначе пользователь увидит неполный набор формулировок.";
+    return;
+  }
+  expertStatus.textContent = "сохраняю…";
   try {
     const result = await expertLesson({
       ticket_id: form.get("ticket_id"),

@@ -105,6 +105,11 @@ class EscalationService:
         """
         if reason_code and reason_code not in REASON_CODES:
             raise ValueError(f"Неизвестная причина обращения: {reason_code}")
+        if relation == "conflict" and not (document_id and section):
+            raise ValueError(
+                "Конфликтная запись должна ссылаться на регламент и пункт: "
+                "иначе пользователь увидит неполный набор формулировок"
+            )
         with self.database.transaction() as connection:
             ticket = self.tickets.get(ticket_id, connection=connection)
             if ticket is None:

@@ -208,7 +208,11 @@ def test_conflict_lesson_keeps_regulation_as_norm(database: RuntimeDatabase) -> 
     ticket, _ = service.escalate(conversation.id, "Разные сроки?", "противоречие")
 
     _, entry = service.record_expert_lesson(
-        ticket.id, "В п. 10.1 и 10.2.1 сроки расходятся.", relation="conflict"
+        ticket.id,
+        "В п. 10.1 и 10.2.1 сроки расходятся.",
+        relation="conflict",
+        document_id="proektnaya_deyatelnost_dbrct",
+        section="10.1",
     )
 
     assert entry.relation == "conflict"
@@ -276,4 +280,16 @@ def test_unknown_reason_code_rolls_back_lesson(database: RuntimeDatabase) -> Non
 
     assert service.tickets.get(ticket.id).status == "open"
     assert len(service.tickets.mailbox()) == 1
+    assert FaqStore(database).list() == ()
+
+
+def test_conflict_without_source_rolls_back(database: RuntimeDatabase) -> None:
+    conversation = ConversationStore(database).create()
+    service = EscalationService(database)
+    ticket, _ = service.escalate(conversation.id, "Противоречие?", "conflicting_regulation")
+
+    with pytest.raises(ValueError):
+        service.record_expert_lesson(ticket.id, "Только одна формулировка", relation="conflict")
+
+    assert service.tickets.get(ticket.id).status == "open"
     assert FaqStore(database).list() == ()
