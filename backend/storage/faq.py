@@ -74,6 +74,70 @@ class FaqStore:
         with self.database.transaction() as conn:
             return insert(conn)
 
+    def upsert(
+        self,
+        question: str,
+        answer: str,
+        *,
+        document_id: str = "",
+        section: str = "",
+        page: int | None = None,
+        ticket_id: str | None = None,
+        relation: str = "supplement",
+        author: str = "quality",
+        source: str = "expert",
+        connection=None,
+    ) -> FaqEntry:
+        """Последний ответ Quality по вопросу становится актуальным.
+
+        Счётчик повторов (usage_count) сохраняется: история повторных
+        обращений не теряется при уточнении ответа.
+        """
+        if relation not in ("supplement", "conflict"):
+            raise ValueError(f"Неизвестный relation: {relation}")
+
+        def run(conn) -> FaqEntry:
+            existing = conn.execute(
+                "SELECT * FROM faq WHERE question_norm = ?", (normalize_text(question),)
+            ).fetchone()
+            if existing is None:
+                return self.save(
+                    question,
+                    answer,
+                    document_id=document_id,
+                    section=section,
+                    page=page,
+                    ticket_id=ticket_id,
+                    relation=relation,
+                    author=author,
+                    source=source,
+                    connection=conn,
+                )
+            conn.execute(
+                "UPDATE faq SET answer = ?, document_id = ?, section = ?, page = ?,"
+                " relation = ?, author = ?, source = ?, ticket_id = ?, created_at = ?"
+                " WHERE id = ?",
+                (
+                    answer,
+                    document_id,
+                    section,
+                    page,
+                    relation,
+                    author,
+                    source,
+                    ticket_id,
+                    utcnow(),
+                    existing["id"],
+                ),
+            )
+            row = conn.execute("SELECT * FROM faq WHERE id = ?", (existing["id"],)).fetchone()
+            return _faq(row)
+
+        if connection is not None:
+            return run(connection)
+        with self.database.transaction() as conn:
+            return run(conn)
+
     def find_exact(self, question: str) -> FaqEntry | None:
         connection = self.database.connect()
         try:

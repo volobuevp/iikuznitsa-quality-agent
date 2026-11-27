@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Навигатор регламентов — демо</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark">◈</span>
+      <div>
+        <strong>Навигатор регламентов</strong>
+        <small>ответы только по действующим регламентам, с пунктом и страницей</small>
+      </div>
+    </div>
+    <nav>
+      <span id="model-badge" class="badge">модель: …</span>
+      <a href="quality.html">Quality-кабинет →</a>
+    </nav>
+  </header>
+
+  <main>
+    <section id="chat-log" class="log" aria-live="polite">
+      <div class="msg assistant" id="intro">
+        <h3>Как это работает</h3>
+        <p>Спросите про внутренний процесс: сроки, ответственных, порядок согласования.
+           Агент отвечает только по документам, показывает пункт и цитату. Если ответа нет —
+           честно скажет и передаст вопрос службе качества.</p>
+        <div class="choices" id="examples">
+          <button type="button">Сколько готовится расчёт трудозатрат?</button>
+          <button type="button">Как быстро назначат руководителя проекта?</button>
+          <button type="button">Кто подписывает агентский договор?</button>
+        </div>
+      </div>
+    </section>
+
+    <form id="ask-form" class="composer">
+      <textarea id="question" rows="2" maxlength="2000"
+        placeholder="Спросите про процесс, срок или ответственного…"></textarea>
+      <button type="submit" id="send">Спросить</button>
+    </form>
+
+    <div class="meta-line">
+      <span id="status">готов</span>
+      <span id="latency"></span>
+      <span id="session-note"></span>
+    </div>
+  </main>
+
+  <details class="metrics" id="metrics-details">
+    <summary>Метрики демо</summary>
+    <div class="metrics-grid" id="metrics-grid"></div>
+  </details>
+
+  <footer class="disclaimer">
+    Демонстрационный стенд. Письма в службу качества не отправляются — фиксируются в журнале
+    с пометкой «тестовый режим». Данные для «Пульса качества» помечены как демонстрационные.
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

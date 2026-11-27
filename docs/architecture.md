@@ -31,10 +31,16 @@ backend/
     mail.py            EscalationService: письмо службе качества (simulated)
   report/
     quality_pulse.py   агрегация обращений: управления, причины, три решения
+server/
+  api.py               FastAPI: sessions/questions/stream/expert/metrics/health
+  quality_api.py       панель Quality: tickets, mailbox, FAQ, урок эксперта
+frontend/              чат и Quality-кабинет на чистом HTML/CSS/JS (без сборки)
+scripts/
+  ui_smoke.mjs         браузерный смоук: скриншоты, проверка горизонтального скролла
 scripts/build_index.py сборка regulations.db из папки DOCX (локально)
 ```
 
-Оркестратор, drafter, verifier и HTTP-API — этапы 2.5–2.8, 3.1–3.3, 4.1 (в работе, зона GLM) — подключаются к перечисленным стыкам, не меняя их.
+Оркестратор, drafter и verifier — зона GLM; они подключаются к перечисленным стыкам, не меняя их. HTTP-слой (`server/api.py`) отдаёт тонкий JSON и NDJSON-поток; UI (`frontend/`) не содержит бизнес-логики.
 
 ## Поток запроса (целевой)
 
@@ -83,3 +89,4 @@ scripts/build_index.py сборка regulations.db из папки DOCX (лок�
 - `backend.document.annotations.parse_document_annotated()` — расширенный `ParsedDocument`.
 - `backend.retrieval.service.RetrievalService.search(query, limit, filters) -> tuple[SearchHit]`.
 - `backend.storage` — ConversationStore, TicketStore, FaqStore, UsageStore, EscalationService.
+- HTTP: `POST /sessions`, `POST /questions`, `POST /questions/stream` (NDJSON), `POST /expert`, `GET /metrics`, `GET /health`; панель Quality — `GET /quality/tickets|mailbox|faq`, `POST /quality/expert`. UI живёт на `/ui/`.

@@ -46,6 +46,24 @@ Copy-Item .env.example .env
 
 Живой тест модели: `$env:OLLAMA_LIVE="1"; .\venv\Scripts\python.exe -m pytest -m live -o addopts=""`.
 
+## Запуск стенда
+
+```powershell
+# демо-индекс (синтетический корпус) и демо-данные
+.\venv\Scripts\python.exe -m scripts.build_index --source .runtime\demo_corpus --db .runtime\demo_regulations.db
+.\venv\Scripts\python.exe -m scripts.seed_demo --db .runtime\demo_runtime.db --reset
+$env:REGULATIONS_DB=".runtime\demo_regulations.db"; $env:RUNTIME_DB=".runtime\demo_runtime.db"
+.\venv\Scripts\python.exe -m uvicorn server.api:app --port 7860
+```
+
+Чат: http://127.0.0.1:7860/ui/ · Quality-кабинет: http://127.0.0.1:7860/ui/quality.html · OpenAPI: http://127.0.0.1:7860/docs
+
+Браузерный смоук (headless Chrome, скриншоты в папку «Скриншоты»):
+
+```powershell
+node scripts/ui_smoke.mjs http://127.0.0.1:7860
+```
+
 ## Документация
 
 - [Архитектура](docs/architecture.md)
@@ -62,8 +80,12 @@ backend/document/      DOCX → секции → чанки, метаданны�
 backend/retrieval/     индекс, нормализация, BM25, RetrievalService
 backend/llm/           Ollama gateway
 backend/storage/       runtime.db: диалоги, тикеты, FAQ, usage
+server/api.py          FastAPI: чат, поток, эксперты, метрики
+server/quality_api.py  Quality-кабинет: обращения, переписка, база знаний
+frontend/              чат и Quality-кабинет (HTML/CSS/JS без сборки)
 scripts/build_index.py сборка индекса из папки DOCX
 scripts/seed_demo.py  демонстрационные данные для «Пульса качества»
 scripts/quality_pulse.py  отчёт: управления, причины, три решения
+scripts/ui_smoke.mjs  браузерный смоук и скриншоты
 tests/                 pytest (+ синтетические DOCX без зависимостей)
 ```

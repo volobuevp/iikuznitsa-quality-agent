@@ -109,7 +109,7 @@ class EscalationService:
                 delivery_status="simulated",
                 connection=connection,
             )
-            entry = self.faq.save(
+            entry = self.faq.upsert(
                 question or ticket.question,
                 answer.strip(),
                 document_id=document_id,

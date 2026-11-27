@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Quality-кабинет — Навигатор регламентов</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark">◈</span>
+      <div>
+        <strong>Quality-кабинет</strong>
+        <small>обращения, переписка и подтверждённая база знаний</small>
+      </div>
+    </div>
+    <nav>
+      <span id="db-badge" class="badge">база: …</span>
+      <a href="index.html">← К чату</a>
+    </nav>
+  </header>
+
+  <main>
+    <div class="panel">
+      <div class="tabs" id="tabs">
+        <button type="button" data-tab="tickets" class="active">Обращения</button>
+        <button type="button" data-tab="mailbox">Переписка</button>
+        <button type="button" data-tab="faq">База знаний</button>
+      </div>
+
+      <section id="tab-tickets">
+        <div class="form-actions">
+          <label class="notice">Фильтр:
+            <select id="status-filter">
+              <option value="">все</option>
+              <option value="open">открытые</option>
+              <option value="answered">отвеченные</option>
+            </select>
+          </label>
+          <button type="button" id="reload">Обновить</button>
+        </div>
+        <div id="tickets-table"></div>
+
+        <div id="expert-panel" hidden>
+          <h3 id="expert-title">Ответ эксперта</h3>
+          <p class="notice" id="expert-question"></p>
+          <form id="expert-form" class="form-grid">
+            <input type="hidden" name="ticket_id" />
+            <div class="wide">
+              <label>Ответ по регламенту</label>
+              <textarea name="answer" rows="3" required
+                placeholder="Ссылка на пункт и точная формулировка. Ответ попадёт в базу знаний."></textarea>
+            </div>
+            <div>
+              <label>Тип записи</label>
+              <select name="relation">
+                <option value="supplement">Дополнение к регламенту</option>
+                <option value="conflict">Противоречие (на повторный анализ)</option>
+              </select>
+            </div>
+            <div>
+              <label>Автор</label>
+              <input name="author" value="quality" />
+            </div>
+            <div>
+              <label>Документ</label>
+              <input name="document_id" placeholder="proektnaya_deyatelnost_dbrct" />
+            </div>
+            <div>
+              <label>Пункт</label>
+              <input name="section" placeholder="12.3" />
+            </div>
+            <div>
+              <label>Страница</label>
+              <input name="page" type="number" min="1" />
+            </div>
+            <div class="form-actions wide">
+              <button type="submit">Сохранить урок</button>
+              <span class="notice" id="expert-status"></span>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section id="tab-mailbox" hidden>
+        <div id="mailbox-table"></div>
+        <p class="notice">Все письма — тестовый режим: сохранены в журнале, наружу не отправлялись.</p>
+      </section>
+
+      <section id="tab-faq" hidden>
+        <div id="faq-table"></div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="disclaimer">
+    Демо-данные помечены «демонстрационные данные» и не являются результатами заказчика.
+  </footer>
+
+  <script type="module" src="quality.js"></script>
+</body>
+</html>

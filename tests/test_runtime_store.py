@@ -213,3 +213,25 @@ def test_conflict_lesson_keeps_regulation_as_norm(database: RuntimeDatabase) -> 
 
     assert entry.relation == "conflict"
     assert FaqStore(database).find_exact("разные сроки").relation == "conflict"
+
+
+def test_repeat_expert_answer_updates_faq_and_keeps_repeats(database: RuntimeDatabase) -> None:
+    conversations = ConversationStore(database)
+    service = EscalationService(database)
+    store = FaqStore(database)
+
+    first_ticket, _ = service.escalate(conversations.create().id, "Как перенести лицензию?", "нет")
+    _, first = service.record_expert_lesson(first_ticket.id, "Первый ответ", question="Как перенести лицензию?")
+    store.bump_usage(first.id)
+    store.bump_usage(first.id)
+
+    second_ticket, _ = service.escalate(conversations.create().id, "Как перенести лицензию?", "нет")
+    _, second = service.record_expert_lesson(
+        second_ticket.id, "Уточнённый ответ", question="как перенести лицензию"
+    )
+
+    entry = store.find_exact("Как перенести лицензию?")
+    assert entry.id == first.id
+    assert entry.answer == "Уточнённый ответ"
+    assert entry.usage_count == 2
+    assert entry.ticket_id == second_ticket.id

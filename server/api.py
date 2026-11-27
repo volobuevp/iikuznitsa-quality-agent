@@ -22,6 +22,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from backend.agent.drafter import Drafter
@@ -32,8 +33,14 @@ from backend.orchestrator import AnswerOutcome, Orchestrator
 from backend.retrieval.regulations_repository import RegulationsRepository
 from backend.retrieval.service import RetrievalService
 from backend.storage.database import RuntimeDatabase
+from server.quality_api import router as quality_router
 
 app = FastAPI(title="Навигатор регламентов — агент", version="0.1.0")
+app.include_router(quality_router)
+
+_UI_DIR = Path(__file__).resolve().parent.parent / "frontend"
+if _UI_DIR.is_dir():
+    app.mount("/ui", StaticFiles(directory=_UI_DIR, html=True), name="ui")
 
 # 4.6: демо-ограничения. Без сбора реальных email и без жёсткой защиты —
 # стенд должен пережить волну посетителей демонстрации.
