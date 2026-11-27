@@ -128,3 +128,35 @@ def test_metrics_shape(client):
     assert tokens["requests"] == 2
     assert tokens["prompt_tokens"] == 15 and tokens["completion_tokens"] == 22
     assert tokens["cost_missing_rows"] == 2  # тариф не подтверждён: «н/д», не 0 ₽
+
+
+def test_question_length_limit_422(client):
+    session = client.post("/sessions").json()["session_id"]
+    response = client.post(
+        "/questions", json={"session_id": session, "question": "а" * 2001}
+    )
+    assert response.status_code == 422
+
+
+def test_rate_limit_429_after_ten_per_minute(client):
+    session = client.post("/sessions").json()["session_id"]
+    statuses = []
+    for _ in range(12):
+        response = client.post(
+            "/questions", json={"session_id": session, "question": "когда премия?"}
+        )
+        statuses.append(response.status_code)
+    assert statuses.count(429) >= 1  # после 10 вопросов в минуту
+
+
+def test_daily_budget_429_beyond_limit(client, monkeypatch):
+    import server.api as api
+    from backend.storage.usage import UsageStore
+
+    orchestrator = api._STATE["orchestrator"]
+    UsageStore(orchestrator._conversations.database).add(kind="llm", prompt_tokens=5, completion_tokens=5)
+    monkeypatch.setattr(api, "DAILY_LLM_BUDGET_TOKENS", 5)
+    session = client.post("/sessions").json()["session_id"]
+    response = client.post("/questions", json={"session_id": session, "question": "когда премия?"})
+    assert response.status_code == 429
+    assert "бюджет" in response.json()["detail"]

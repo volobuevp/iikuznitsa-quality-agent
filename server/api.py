@@ -16,6 +16,8 @@ line, so the UI never hangs mid-turn. Thin JSON only; UI files are DeepSeek's
 from __future__ import annotations
 
 import json
+import time
+from collections import defaultdict, deque
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -33,6 +35,13 @@ from backend.storage.database import RuntimeDatabase
 
 app = FastAPI(title="Навигатор регламентов — агент", version="0.1.0")
 
+# 4.6: демо-ограничения. Без сбора реальных email и без жёсткой защиты —
+# стенд должен пережить волну посетителей демонстрации.
+QUESTIONS_PER_MINUTE_PER_SESSION = 10
+# Суточный бюджет токенов: LLM-вызовы сверх бюджета честно выключаются,
+# продукт остаётся работоспособен через FAQ и эскалацию.
+DAILY_LLM_BUDGET_TOKENS = 200_000
+
 
 class QuestionIn(BaseModel):
     session_id: str
@@ -48,6 +57,50 @@ class ExpertIn(BaseModel):
 
 
 _STATE: dict[str, object] = {}
+_QUESTION_LOGS: dict[str, deque] = defaultdict(deque)
+
+
+def _guard_session(session_id: str, question: str) -> None:
+    """4.6: limits — длина вопроса, темп на сессию, суточный бюджет LLM."""
+    settings = _settings_cached()
+    if len(question) > settings.max_question_length:
+        raise HTTPException(
+            422, f"Вопрос длиннее {settings.max_question_length} символов — сократите и повторите"
+        )
+    now = time.monotonic()
+    log = _QUESTION_LOGS[session_id]
+    while log and now - log[0] > 60:
+        log.popleft()
+    if len(log) >= QUESTIONS_PER_MINUTE_PER_SESSION:
+        raise HTTPException(
+            429, "Слишком много вопросов за минуту — подождите немного и продолжите"
+        )
+    log.append(now)
+    if _tokens_today() > DAILY_LLM_BUDGET_TOKENS:
+        raise HTTPException(
+            429,
+            "Дневной бюджет демо исчерпан: LLM временно выключен, "
+            "повторные вопросы работают из базы знаний",
+        )
+
+
+def _tokens_today() -> int:
+    database = RuntimeDatabase(_settings_cached().runtime_db)
+    if not Path(database.db_path).exists():
+        return 0
+    connection = database.connect()
+    try:
+        if not connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='usage_events'"
+        ).fetchone():
+            return 0
+        row = connection.execute(
+            "SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) FROM usage_events"
+            " WHERE created_at >= date('now', '-1 day')"
+        ).fetchone()
+        return int(row[0])
+    finally:
+        connection.close()
 
 
 def _components() -> Orchestrator:
@@ -111,6 +164,7 @@ def create_session() -> dict:
 def ask(payload: QuestionIn) -> dict:
     agent = _orchestrator()
     _session_or_404(agent, payload.session_id)
+    _guard_session(payload.session_id, payload.question)
     outcome = agent.ask(payload.session_id, payload.question)
     return _envelope(outcome)
 
@@ -119,6 +173,7 @@ def ask(payload: QuestionIn) -> dict:
 def ask_stream(payload: QuestionIn) -> StreamingResponse:
     agent = _orchestrator()
     _session_or_404(agent, payload.session_id)
+    _guard_session(payload.session_id, payload.question)
 
     def events():
         yield json.dumps({"event": "received", "question": payload.question}, ensure_ascii=False) + "\n"
