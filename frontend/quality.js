@@ -1,4 +1,4 @@
-import { expertLesson, qualityDb, qualityFaq, qualityMailbox, qualityTickets } from "./api.js";
+import { expertLesson, qualityDb, qualityFaq, qualityMailbox, qualityPulse, qualityTickets } from "./api.js";
 
 const REASON_LABELS = {
   "": "не указана",
@@ -126,6 +126,63 @@ async function loadFaq() {
   }
 }
 
+async function loadPulse() {
+  const summary = document.getElementById("pulse-summary");
+  const actions = document.getElementById("pulse-actions");
+  const tableHost2 = document.getElementById("pulse-table");
+  const topHost = document.getElementById("pulse-top");
+  summary.replaceChildren(el("p", "notice", "Загрузка…"));
+  try {
+    const pulse = await qualityPulse(true);
+    document.getElementById("pulse-banner").hidden = !pulse.demo;
+
+    const tiles = el("div", "metrics-grid");
+    [
+      ["Обращений", pulse.tickets.total],
+      ["Открыто", pulse.tickets.open],
+      ["Подтверждённых FAQ", pulse.faq.entries],
+      ["Повторов без LLM", pulse.faq.repeats],
+      ["Токенов LLM", Number(pulse.usage.tokens).toLocaleString("ru-RU")],
+      ["Стоимость, ₽", Number(pulse.usage.cost_rub).toFixed(2)],
+    ].forEach(([label, value]) => {
+      const tile = el("div", "metric");
+      tile.append(el("b", null, String(value)));
+      tile.append(el("span", null, label));
+      tiles.append(tile);
+    });
+    summary.replaceChildren(tiles);
+
+    actions.replaceChildren(el("h3", null, "Что делать"));
+    if (!pulse.recommendations.length) {
+      actions.append(el("p", "notice", "Обращений с подтверждённой причиной пока нет."));
+    }
+    pulse.recommendations.forEach((rec) => {
+      const card = el("div", "ticket");
+      card.append(el("strong", null, `${rec.action} — ${rec.tickets} обращ.`));
+      card.append(el("div", null, rec.reasons.map((r) => REASON_LABELS[r] || r).join(", ")));
+      actions.append(card);
+    });
+
+    tableHost2.replaceChildren(
+      table(
+        ["Управление", "Причина", "Обращений"],
+        pulse.rows.map((row) => [row.department, row.reason_label, String(row.tickets)])
+      )
+    );
+
+    if (pulse.top_questions.length) {
+      topHost.replaceChildren(el("h3", null, "Чаще всего повторяются"));
+      const list = el("ul");
+      pulse.top_questions.forEach((item) => {
+        list.append(el("li", null, `${item.question} — ${item.times}×`));
+      });
+      topHost.append(list);
+    }
+  } catch (error) {
+    summary.replaceChildren(el("p", "notice", `Не удалось построить отчёт: ${error.message}`));
+  }
+}
+
 expertForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   expertStatus.textContent = "сохраняю…";
@@ -157,17 +214,19 @@ document.getElementById("tabs").addEventListener("click", (event) => {
   if (!button) return;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b === button));
   const tab = button.dataset.tab;
-  for (const name of ["tickets", "mailbox", "faq"]) {
+  for (const name of ["tickets", "mailbox", "faq", "pulse"]) {
     document.getElementById(`tab-${name}`).hidden = name !== tab;
   }
   if (tab === "mailbox") loadMailbox();
   if (tab === "faq") loadFaq();
+  if (tab === "pulse") loadPulse();
 });
 
 qualityDb()
   .then((data) => {
     const badge = document.getElementById("db-badge");
-    badge.textContent = `база: ${data.path.split(/[\/]/).pop()}`;
+    const fileName = data.path.split(String.fromCharCode(92)).join("/").split("/").pop();
+    badge.textContent = `база: ${fileName}`;
     badge.classList.add("ok");
   })
   .catch(() => {});

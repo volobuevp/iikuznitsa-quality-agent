@@ -46,6 +46,11 @@ export async function qualityFaq() {
   return (await jsonFetch("/quality/faq")).faq;
 }
 
+export async function qualityPulse(demo = true) {
+  const query = `?demo=${demo ? "true" : "false"}`;
+  return jsonFetch(`/quality/pulse${query}`);
+}
+
 export async function qualityDb() {
   return jsonFetch("/quality/db");
 }

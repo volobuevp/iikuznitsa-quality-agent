@@ -165,6 +165,24 @@ try {
   report.checks.quality = quality;
   report.checks.quality_shot = await shot(session, "nav-2026-11-27-ui-quality.png");
 
+  // 5. Пульс качества
+  await evaluate(
+    session,
+    `(() => { document.querySelector('button[data-tab="pulse"]').click(); return true; })()`
+  );
+  await sleep(1200);
+  const pulse = await evaluate(
+    session,
+    `(() => ({
+      bannerVisible: !document.getElementById('pulse-banner').hidden,
+      recommendation: document.querySelector('#pulse-actions .ticket strong')?.textContent || null,
+      rows: document.querySelectorAll('#pulse-table tr').length,
+      horizontalScroll: document.documentElement.scrollWidth > window.innerWidth + 1
+    }))()`
+  );
+  report.checks.pulse = pulse;
+  report.checks.pulse_shot = await shot(session, "nav-2026-11-27-ui-pulse.png");
+
   session.close();
 } catch (error) {
   report.error = String(error);

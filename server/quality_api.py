@@ -16,6 +16,7 @@ from backend.config import Settings, load_env
 from backend.storage.database import RuntimeDatabase
 from backend.storage.faq import FaqStore
 from backend.storage.mail import EscalationService
+from backend.report.quality_pulse import aggregate, to_dict
 from backend.storage.tickets import TicketStore
 
 router = APIRouter(prefix="/quality", tags=["quality"])
@@ -131,6 +132,12 @@ def expert_lesson(payload: ExpertLessonIn) -> dict:
         "mailbox_id": letter.id,
         "ticket_id": payload.ticket_id,
     }
+
+
+@router.get("/pulse")
+def pulse(since: str | None = None, demo: bool = True) -> dict:
+    report = aggregate(_database(), since=since, demo=demo)
+    return to_dict(report)
 
 
 @router.get("/db")
