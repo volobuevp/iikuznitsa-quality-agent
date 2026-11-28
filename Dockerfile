@@ -13,7 +13,7 @@ ENV PYTHONUNBUFFERED=1 \
     REGULATIONS_DB=/data/regulations.db \
     RUNTIME_DB=/data/runtime.db \
     OLLAMA_HOST=https://ollama.com \
-    OLLAMA_MODEL=glm-5.3-flash:cloud
+    OLLAMA_MODEL=deepseek-v4.1-flash:cloud
 
 EXPOSE 7860
 USER user

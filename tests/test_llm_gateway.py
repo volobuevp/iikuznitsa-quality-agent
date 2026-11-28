@@ -48,7 +48,7 @@ class FakeClient:
 def _gateway(client: FakeClient) -> OllamaGateway:
     settings = Settings(
         ollama_host="http://localhost:11434",
-        ollama_model="glm-5.3-flash:cloud",
+        ollama_model="deepseek-v4.1-flash:cloud",
         ollama_api_key=None,
         ollama_timeout_seconds=40,
         regulations_db=Path("index-not-built.db"),
@@ -72,7 +72,7 @@ def test_generate_json_sends_schema_and_parses_answer() -> None:
     call = client.calls[0]
     assert call["format"] == SCHEMA
     assert call["options"] == {"temperature": 0.0, "seed": 0}
-    assert call["model"] == "glm-5.3-flash:cloud"
+    assert call["model"] == "deepseek-v4.1-flash:cloud"
     assert call["messages"][0] == {"role": "system", "content": "Только по регламенту"}
     assert result.data == {"answer": "5 рабочих дней"}
     assert (result.usage.prompt_tokens, result.usage.completion_tokens) == (11, 7)
@@ -138,7 +138,7 @@ def _make_index(path: Path, corpus: str | None) -> Path:
 def _cloud_settings(index: Path) -> Settings:
     return Settings(
         ollama_host="http://localhost:11434",
-        ollama_model="glm-5.3-flash:cloud",
+        ollama_model="deepseek-v4.1-flash:cloud",
         ollama_api_key=None,
         ollama_timeout_seconds=40,
         regulations_db=index,

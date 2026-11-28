@@ -35,7 +35,7 @@ class Settings:
         load_env()
         return cls(
             ollama_host=os.getenv("OLLAMA_HOST", "http://localhost:11434"),
-            ollama_model=os.getenv("OLLAMA_MODEL", "glm-5.3-flash:cloud"),
+            ollama_model=os.getenv("OLLAMA_MODEL", "deepseek-v4.1-flash:cloud"),
             ollama_api_key=os.getenv("OLLAMA_API_KEY") or None,
             ollama_timeout_seconds=float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "40")),
             regulations_db=PROJECT_ROOT / os.getenv("REGULATIONS_DB", ".runtime/regulations.db"),
